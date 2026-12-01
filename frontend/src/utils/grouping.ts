@@ -1,0 +1,188 @@
+import type { LifecycleBucket, PulseUpdate } from '../types'
+
+export interface LifecycleGroupMeta {
+  key: LifecycleBucket
+  label: string
+  isAmber?: boolean
+}
+
+export const LIFECYCLE_GROUPS: LifecycleGroupMeta[] = [
+  { key: 'overdue', label: 'Overdue', isAmber: true },
+  { key: 'today', label: 'Today' },
+  { key: 'tomorrow', label: 'Tomorrow' },
+  { key: 'this_week', label: 'Next 7 days' },
+  { key: 'later', label: 'Later' },
+  { key: 'undated', label: 'No date / FYI' },
+  { key: 'past', label: 'Done & Past' },
+]
+
+export const FOCUSED_BUCKETS = new Set<LifecycleBucket>([
+  'overdue',
+  'today',
+  'tomorrow',
+  'this_week',
+])
+
+export interface GroupedUpdates {
+  key: LifecycleBucket
+  label: string
+  isAmber: boolean
+  items: PulseUpdate[]
+}
+
+/**
+ * Group updates strictly using the backend-computed `lifecycle` field.
+ * Empty groups are omitted.
+ */
+export function groupUpdatesByLifecycle(
+  updates: PulseUpdate[],
+  options: { focusedOnly?: boolean } = {}
+): GroupedUpdates[] {
+  const { focusedOnly = false } = options
+  const buckets = new Map<LifecycleBucket, PulseUpdate[]>()
+
+  for (const item of updates) {
+    const lc: LifecycleBucket = item.lifecycle || 'undated'
+    if (focusedOnly && !FOCUSED_BUCKETS.has(lc) && lc !== 'past') {
+      continue
+    }
+    const list = buckets.get(lc)
+    if (list) {
+      list.push(item)
+    } else {
+      buckets.set(lc, [item])
+    }
+  }
+
+  const result: GroupedUpdates[] = []
+  for (const meta of LIFECYCLE_GROUPS) {
+    const items = buckets.get(meta.key)
+    if (items && items.length > 0) {
+      result.push({
+        key: meta.key,
+        label: meta.label,
+        isAmber: Boolean(meta.isAmber),
+        items,
+      })
+    }
+  }
+  return result
+}
+
+export function formatDueTime12h(dueTime: string | null): string {
+  if (!dueTime) return ''
+  const parts = dueTime.split(':')
+  if (parts.length !== 2) return dueTime
+  const hh = Number(parts[0])
+  const mm = Number(parts[1])
+  if (Number.isNaN(hh) || Number.isNaN(mm)) return dueTime
+  const suffix = hh >= 12 ? 'pm' : 'am'
+  const hour12 = hh % 12 === 0 ? 12 : hh % 12
+  return mm === 0 ? `${hour12}${suffix}` : `${hour12}:${String(mm).padStart(2, '0')}${suffix}`
+}
+
+/**
+ * Format the single due/date chip:
+ * - info items: "FYI" when active, "Past · Nd ago" when past
+ * - deadline / event items: "Today 2pm", "Tomorrow", "Fri, 5 Dec", "Overdue 2d", or "Past · Nd ago"
+ */
+export function formatDueChip(
+  item: Pick<PulseUpdate, 'kind' | 'due_date' | 'due_time' | 'lifecycle' | 'msg_timestamp'>,
+  timezone = 'Asia/Kolkata',
+  now = new Date()
+): string | null {
+  const todayTzStr = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now)
+  const todayMs = new Date(`${todayTzStr}T00:00:00Z`).getTime()
+
+  if (item.lifecycle === 'past') {
+    const refIso = item.due_date
+      ? `${item.due_date}T00:00:00Z`
+      : item.msg_timestamp
+    const refDayStr = item.due_date
+      ? item.due_date
+      : new Intl.DateTimeFormat('en-CA', {
+          timeZone: timezone,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(new Date(refIso))
+    const refMs = new Date(`${refDayStr}T00:00:00Z`).getTime()
+    const daysAgo = Math.max(0, Math.round((todayMs - refMs) / 86400000))
+    return daysAgo === 0 ? 'Past · today' : `Past · ${daysAgo}d ago`
+  }
+
+  if (item.kind === 'info') {
+    return 'FYI'
+  }
+
+  if (!item.due_date) return null
+  const timeStr = formatDueTime12h(item.due_time)
+
+  if (item.lifecycle === 'today') {
+    return timeStr ? `Today ${timeStr}` : 'Today'
+  }
+  if (item.lifecycle === 'tomorrow') {
+    return timeStr ? `Tomorrow ${timeStr}` : 'Tomorrow'
+  }
+
+  const dueMs = new Date(`${item.due_date}T00:00:00Z`).getTime()
+  const diffDays = Math.round((dueMs - todayMs) / 86400000)
+
+  if (item.lifecycle === 'overdue') {
+    if (diffDays === 0) {
+      return timeStr ? `Overdue (${timeStr})` : 'Overdue today'
+    }
+    const daysLate = Math.max(1, -diffDays)
+    return `Overdue ${daysLate}d`
+  }
+
+  const d = new Date(`${item.due_date}T12:00:00Z`)
+  if (Number.isNaN(d.getTime())) return item.due_date
+  const dateLabel = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  }).format(d)
+
+  return timeStr ? `${dateLabel} ${timeStr}` : dateLabel
+}
+
+const SUBJECT_PALETTES = [
+  'bg-[#EFF6FF] border-[#BFDBFE] text-[#1E40AF]',
+  'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]',
+  'bg-[#F5F3FF] border-[#DDD6FE] text-[#5B21B6]',
+  'bg-[#F0F9FF] border-[#BAE6FD] text-[#075985]',
+  'bg-[#F8FAFC] border-[#CBD5E1] text-[#334155]',
+  'bg-[#FDF2F8] border-[#FBCFE8] text-[#9D174D]',
+]
+
+/**
+ * Deterministic muted tint per subject (max 6) so subjects scan cleanly without competing with amber.
+ */
+export function getSubjectChipClass(subject: string | null): string {
+  if (!subject) return 'bg-[#F1F5F9] border-[#CBD5E1] text-[#334155]'
+  let hash = 0
+  for (let i = 0; i < subject.length; i++) {
+    hash = (hash * 31 + subject.charCodeAt(i)) >>> 0
+  }
+  return SUBJECT_PALETTES[hash % SUBJECT_PALETTES.length]
+}
+
+export function formatRelativeAge(iso: string, now = new Date()): string {
+  const ts = new Date(iso).getTime()
+  if (Number.isNaN(ts)) return ''
+  const diffMin = Math.max(0, Math.round((now.getTime() - ts) / 60000))
+  if (diffMin < 1) return 'just now'
+  if (diffMin < 60) return `${diffMin}m ago`
+  const diffHr = Math.round(diffMin / 60)
+  if (diffHr < 24) return `${diffHr}h ago`
+  const diffDays = Math.round(diffHr / 24)
+  if (diffDays < 7) return `${diffDays}d ago`
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}

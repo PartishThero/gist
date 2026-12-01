@@ -1,0 +1,283 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import App from '../App'
+import { UpdateRow } from '../components/UpdateRow'
+import type { PulseUpdate } from '../types'
+import { formatDueChip, groupUpdatesByLifecycle } from '../utils/grouping'
+import { parseUrlState, serializeUrlState } from '../utils/urlState'
+
+function makeSampleUpdate(overrides: Partial<PulseUpdate> = {}): PulseUpdate {
+  return {
+    id: 1,
+    section: 'academic',
+    kind: 'deadline',
+    subject: 'Jury',
+    tag: 'JURY',
+    title: 'Design Jury Submission',
+    summary: 'Submit A3 boards',
+    urgency: 5,
+    due_date: '2026-12-01',
+    due_time: '14:00',
+    event_date: '2026-12-01',
+    confidence: 0.95,
+    lifecycle: 'today',
+    has_attachment: false,
+    is_new: false,
+    sender_name: 'Ananya',
+    sender_role: 'CR',
+    primary_msg_id: 101,
+    source_msg_ids: [101],
+    attachment_name: '',
+    original_excerpt: 'jury today 2pm',
+    telegram_link: '',
+    status: 'active',
+    is_demo: false,
+    edited_by_user: false,
+    acknowledged_at: null,
+    dismissed_at: null,
+    first_seen_at: '2026-12-01T05:00:00Z',
+    last_seen_at: null,
+    history: [],
+    suggested_change: null,
+    msg_timestamp: '2026-12-01T05:00:00Z',
+    created_at: '2026-12-01T05:00:00Z',
+    ...overrides,
+  }
+}
+
+describe('groupUpdatesByLifecycle', () => {
+  it('groups strictly by backend lifecycle order and omits empty groups', () => {
+    const items = [
+      makeSampleUpdate({ id: 1, lifecycle: 'undated', title: 'Undated note' }),
+      makeSampleUpdate({ id: 2, lifecycle: 'overdue', title: 'Overdue lab' }),
+      makeSampleUpdate({ id: 3, lifecycle: 'today', title: 'Today form' }),
+      makeSampleUpdate({ id: 4, lifecycle: 'later', title: 'Later exam' }),
+      makeSampleUpdate({ id: 5, lifecycle: 'past', title: 'Past event' }),
+    ]
+
+    const focused = groupUpdatesByLifecycle(items, { focusedOnly: true })
+    expect(focused.map((g) => g.key)).toEqual(['overdue', 'today', 'past'])
+
+    const allGroups = groupUpdatesByLifecycle(items, { focusedOnly: false })
+    expect(allGroups.map((g) => g.key)).toEqual([
+      'overdue',
+      'today',
+      'later',
+      'undated',
+      'past',
+    ])
+  })
+
+  it('formats due chips for deadlines/events vs FYI/past info items', () => {
+    const now = new Date('2026-12-01T10:00:00+05:30')
+    expect(
+      formatDueChip(
+        { kind: 'deadline', due_date: '2026-12-01', due_time: '14:00', lifecycle: 'today', msg_timestamp: '2026-12-01T04:00:00Z' },
+        'Asia/Kolkata',
+        now
+      )
+    ).toBe('Today 2pm')
+    expect(
+      formatDueChip(
+        { kind: 'deadline', due_date: '2026-11-29', due_time: null, lifecycle: 'overdue', msg_timestamp: '2026-11-28T04:00:00Z' },
+        'Asia/Kolkata',
+        now
+      )
+    ).toBe('Overdue 2d')
+    expect(
+      formatDueChip(
+        { kind: 'info', due_date: '2026-12-02', due_time: '09:30', lifecycle: 'tomorrow', msg_timestamp: '2026-12-01T04:00:00Z' },
+        'Asia/Kolkata',
+        now
+      )
+    ).toBe('FYI')
+    expect(
+      formatDueChip(
+        { kind: 'info', due_date: '2026-11-28', due_time: null, lifecycle: 'past', msg_timestamp: '2026-11-28T04:00:00Z' },
+        'Asia/Kolkata',
+        now
+      )
+    ).toBe('Past · 3d ago')
+  })
+})
+
+describe('URL state sync', () => {
+  it('round-trips section and active filters cleanly', () => {
+    const qs = serializeUrlState({
+      section: 'events',
+      filters: {
+        q: 'jury',
+        kind: 'deadline',
+        subjects: ['Jury', 'DBMS'],
+        urgentOnly: true,
+        hasAttachment: true,
+        sender: 'Ananya',
+        selectedDate: '2026-12-03',
+        scope: 'all',
+      },
+    })
+    const parsed = parseUrlState(qs)
+    expect(parsed.section).toBe('events')
+    expect(parsed.filters.q).toBe('jury')
+    expect(parsed.filters.kind).toBe('deadline')
+    expect(parsed.filters.subjects).toEqual(['Jury', 'DBMS'])
+    expect(parsed.filters.urgentOnly).toBe(true)
+    expect(parsed.filters.hasAttachment).toBe(true)
+    expect(parsed.filters.sender).toBe('Ananya')
+    expect(parsed.filters.selectedDate).toBe('2026-12-03')
+    expect(parsed.filters.scope).toBe('all')
+  })
+})
+
+describe('Undo after dismiss in App', () => {
+  it('dismisses a row optimistically and restores it when Undo is clicked', async () => {
+    let items = [makeSampleUpdate({ id: 77, title: 'Lab Record Cutoff', lifecycle: 'today' })]
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method || 'GET'
+
+      if (url.startsWith('/api/updates/77') && method === 'DELETE') {
+        items = []
+        return new Response(JSON.stringify({ ok: true, dismissed_id: 77 }), { status: 200 })
+      }
+      if (url === '/api/updates/77/restore' && method === 'POST') {
+        items = [makeSampleUpdate({ id: 77, title: 'Lab Record Cutoff', lifecycle: 'today' })]
+        return new Response(JSON.stringify({ item: items[0] }), { status: 200 })
+      }
+      if (url.startsWith('/api/updates')) {
+        return new Response(JSON.stringify({ items, total: items.length }), { status: 200 })
+      }
+      if (url.startsWith('/api/counts')) {
+        return new Response(
+          JSON.stringify({
+            academic: items.length,
+            events: 0,
+            lost_found: 0,
+            all: items.length,
+            done: 0,
+            past: 0,
+            urgent: items.length,
+            overdue: 0,
+            due_today: items.length,
+            undated: 0,
+            new_since_last_visit: 0,
+            subjects: ['Jury'],
+            senders: ['Ananya'],
+            event_dates: ['2026-12-01'],
+            date_meta: { '2026-12-01': { count: 1, has_urgent: true } },
+          }),
+          { status: 200 }
+        )
+      }
+      if (url === '/api/status') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            group_title: 'FOD Batch 2026',
+            timezone: 'Asia/Kolkata',
+            info_archive_days: 7,
+            telegram_configured: true,
+            gemini_configured: true,
+            gemini_model: 'gemini-2.5-flash',
+            gemini_daily_limit: 250,
+            gemini_quota_pct: 4,
+            batch_interval_minutes: 12,
+            batch_max_messages: 30,
+            last_synced_at: '2026-12-01T11:00:00Z',
+            last_sync_at: '2026-12-01T11:00:00Z',
+            last_error: '',
+            last_sync_status: 'Synced',
+            new_since_last_visit: 0,
+            has_real_data: true,
+            requests_today: 10,
+            messages_today: 40,
+          }),
+          { status: 200 }
+        )
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    })
+
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<App />)
+
+    const rowTitle = await screen.findByText('Lab Record Cutoff')
+    fireEvent.click(rowTitle)
+
+    const dismissBtn = await screen.findByRole('button', { name: /Dismiss/i })
+    fireEvent.click(dismissBtn)
+
+    await waitFor(() => {
+      expect(screen.queryByText('Lab Record Cutoff')).not.toBeInTheDocument()
+    })
+
+    const undoBtn = await screen.findByRole('button', { name: /Undo/i })
+    fireEvent.click(undoBtn)
+
+    await waitFor(() => {
+      expect(screen.getByText('Lab Record Cutoff')).toBeInTheDocument()
+    })
+
+    vi.unstubAllGlobals()
+  })
+})
+
+describe('UpdateRow Round 2 rules', () => {
+  it('shows subject chip in body font on Done rows, compact Got it on info, Archive? prompt, and Urgent only when is_urgent', () => {
+    const doneRow = makeSampleUpdate({
+      id: 88,
+      status: 'done',
+      lifecycle: 'past',
+      subject: 'Jury',
+      is_urgent: false,
+      due_date: '2026-11-28',
+    })
+    const { rerender } = render(
+      <UpdateRow
+        item={doneRow}
+        timezone="Asia/Kolkata"
+        onStatusChange={() => {}}
+        onAcknowledge={() => {}}
+        onKeepPinned={() => {}}
+        onDismiss={() => {}}
+        onEditSave={async () => {}}
+        onAcceptSuggestion={() => {}}
+        onIgnoreSuggestion={() => {}}
+      />
+    )
+    const subjEl = screen.getByText('Jury')
+    expect(subjEl).toBeInTheDocument()
+    expect(subjEl.className).toContain('font-sans')
+    expect(screen.queryByText('Urgent')).not.toBeInTheDocument()
+
+    const infoPinnedOld = makeSampleUpdate({
+      id: 89,
+      kind: 'info',
+      status: 'pinned',
+      lifecycle: 'undated',
+      due_date: null,
+      subject: 'Notes',
+      is_urgent: false,
+      archive_prompt: true,
+    })
+    rerender(
+      <UpdateRow
+        item={infoPinnedOld}
+        timezone="Asia/Kolkata"
+        onStatusChange={() => {}}
+        onAcknowledge={() => {}}
+        onKeepPinned={() => {}}
+        onDismiss={() => {}}
+        onEditSave={async () => {}}
+        onAcceptSuggestion={() => {}}
+        onIgnoreSuggestion={() => {}}
+      />
+    )
+    expect(screen.getByText('Got it')).toBeInTheDocument()
+    expect(screen.getByText('FYI')).toBeInTheDocument()
+    expect(screen.getByText('Archive?')).toBeInTheDocument()
+    expect(screen.queryByText('Urgent')).not.toBeInTheDocument()
+  })
+})

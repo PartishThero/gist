@@ -1,0 +1,1257 @@
+"""SQLite persistence, safe migration, lifecycle computation, urgency calibration, and supersede logic."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import shutil
+import sqlite3
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Iterator
+from zoneinfo import ZoneInfo
+
+logger = logging.getLogger(__name__)
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS updates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    section TEXT NOT NULL CHECK(section IN ('academic', 'events', 'lost_found')),
+    tag TEXT NOT NULL DEFAULT 'INFO',
+    kind TEXT NOT NULL DEFAULT 'info' CHECK(kind IN ('deadline', 'event', 'info')),
+    subject TEXT,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    urgency INTEGER NOT NULL DEFAULT 3 CHECK(urgency BETWEEN 1 AND 5),
+    event_date TEXT,
+    due_date TEXT,
+    due_time TEXT,
+    confidence REAL NOT NULL DEFAULT 1.0,
+    supersedes_id INTEGER,
+    sender_name TEXT NOT NULL,
+    sender_role TEXT DEFAULT '',
+    primary_msg_id INTEGER NOT NULL UNIQUE,
+    source_msg_ids TEXT NOT NULL DEFAULT '[]',
+    attachment_name TEXT DEFAULT '',
+    original_excerpt TEXT NOT NULL DEFAULT '',
+    telegram_link TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'done', 'pinned')),
+    is_demo INTEGER NOT NULL DEFAULT 0,
+    dismissed_at TEXT,
+    edited_by_user INTEGER NOT NULL DEFAULT 0,
+    acknowledged_at TEXT,
+    first_seen_at TEXT,
+    last_seen_at TEXT,
+    snoozed_until TEXT,
+    history TEXT NOT NULL DEFAULT '[]',
+    suggested_change TEXT,
+    msg_timestamp TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_updates_section ON updates(section);
+CREATE INDEX IF NOT EXISTS idx_updates_status ON updates(status);
+CREATE INDEX IF NOT EXISTS idx_updates_due_date ON updates(due_date);
+CREATE INDEX IF NOT EXISTS idx_updates_dismissed ON updates(dismissed_at);
+CREATE INDEX IF NOT EXISTS idx_updates_msg_ts ON updates(msg_timestamp DESC);
+
+CREATE TABLE IF NOT EXISTS sync_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS api_usage (
+    date_utc TEXT PRIMARY KEY,
+    requests_count INTEGER NOT NULL DEFAULT 0,
+    messages_processed INTEGER NOT NULL DEFAULT 0
+);
+"""
+
+MIGRATION_COLUMNS: list[tuple[str, str]] = [
+    ("kind", "TEXT NOT NULL DEFAULT 'info'"),
+    ("due_date", "TEXT"),
+    ("due_time", "TEXT"),
+    ("subject", "TEXT"),
+    ("confidence", "REAL NOT NULL DEFAULT 1.0"),
+    ("supersedes_id", "INTEGER"),
+    ("dismissed_at", "TEXT"),
+    ("edited_by_user", "INTEGER NOT NULL DEFAULT 0"),
+    ("acknowledged_at", "TEXT"),
+    ("first_seen_at", "TEXT"),
+    ("last_seen_at", "TEXT"),
+    ("snoozed_until", "TEXT"),
+    ("history", "TEXT NOT NULL DEFAULT '[]'"),
+    ("suggested_change", "TEXT"),
+]
+
+LIFECYCLE_ORDER: dict[str, int] = {
+    "overdue": 0,
+    "today": 1,
+    "tomorrow": 2,
+    "this_week": 3,
+    "later": 4,
+    "undated": 5,
+    "past": 6,
+}
+
+LEGACY_TAG_TO_SUBJECT: dict[str, str] = {
+    "JURY": "Jury",
+    "LAB": "Lab",
+    "CLASS": "Classes",
+    "EXAM": "Exams",
+    "DEADLINE": "Deadlines",
+    "FORM": "Forms",
+    "PDF": "Notes",
+    "PROF": "Faculty",
+    "EVENT": "Events",
+    "LOST": "Lost",
+    "FOUND": "Found",
+}
+
+DEADLINE_VERB_RE = re.compile(
+    r"\b(submit|collect|verify|correct|bring|fill|register)\b",
+    re.IGNORECASE,
+)
+
+PINNED_INFO_EXPIRE_DAYS = 30
+
+
+def parse_dt_utc(iso_str: str | None) -> datetime:
+    """Parse an ISO timestamp string into a UTC-aware datetime."""
+    if not iso_str:
+        return datetime.now(timezone.utc)
+    try:
+        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return datetime.now(timezone.utc)
+
+
+def to_utc_iso(iso_str: str | None) -> str:
+    """Normalize an ISO timestamp string to UTC ISO format."""
+    return parse_dt_utc(iso_str).isoformat()
+
+
+def compute_lifecycle(
+    item: dict[str, Any],
+    tz_name: str = "Asia/Kolkata",
+    now_utc: datetime | None = None,
+    info_archive_days: int = 7,
+) -> str:
+    """Compute the item's lifecycle bucket in the configured timezone.
+
+    Guarantees:
+    - `undated` ("No date / FYI") strictly contains only items with due_date = None.
+    - Dated `info` items whose date is in the past go to `past` ("Done & Past").
+    - Undated `info` items auto-archive after `info_archive_days` (default 7).
+    - Pinned undated `info` items stay out of `past` for 30 days, then prompt "Archive?".
+    """
+    tz = ZoneInfo(tz_name)
+    now = (now_utc or datetime.now(timezone.utc)).astimezone(tz)
+    today_tz = now.date()
+
+    status = item.get("status", "active")
+    if status == "done" or item.get("acknowledged_at"):
+        return "past"
+
+    kind = item.get("kind") or "info"
+    due_date_str = item.get("due_date") or item.get("event_date")
+    due_time_str = item.get("due_time")
+
+    if due_date_str:
+        try:
+            d = date.fromisoformat(str(due_date_str))
+        except ValueError:
+            return "undated"
+
+        day_diff = (d - today_tz).days
+        is_passed = day_diff < 0
+
+        if due_time_str and re.match(r"^\d{1,2}:\d{2}$", str(due_time_str).strip()):
+            hh, mm = [int(p) for p in str(due_time_str).strip().split(":")]
+            if 0 <= hh <= 23 and 0 <= mm <= 59:
+                due_dt = datetime(d.year, d.month, d.day, hh, mm, tzinfo=tz)
+                is_passed = now > due_dt
+
+        if kind == "deadline":
+            if is_passed:
+                return "overdue"
+            if day_diff == 0:
+                return "today"
+            if day_diff == 1:
+                return "tomorrow"
+            if 2 <= day_diff <= 7:
+                return "this_week"
+            return "later"
+
+        # Events and dated info items whose date has passed always go to "past"
+        if is_passed:
+            return "past"
+        if day_diff == 0:
+            return "today"
+        if day_diff == 1:
+            return "tomorrow"
+        if 2 <= day_diff <= 7:
+            return "this_week"
+        return "later"
+
+    # Undated items (due_date is strictly None)
+    if kind == "info":
+        msg_dt_tz = parse_dt_utc(item.get("msg_timestamp")).astimezone(tz)
+        age_days = (today_tz - msg_dt_tz.date()).days
+        if status == "pinned":
+            return "undated"
+        if age_days >= info_archive_days:
+            return "past"
+
+    return "undated"
+
+
+def compute_archive_prompt(
+    item: dict[str, Any],
+    lifecycle: str,
+    tz_name: str = "Asia/Kolkata",
+    now_utc: datetime | None = None,
+) -> bool:
+    """Return True if a pinned undated info item is >= 30 days old and not snoozed."""
+    if lifecycle != "undated" or item.get("kind") != "info" or item.get("status") != "pinned":
+        return False
+    tz = ZoneInfo(tz_name)
+    now = (now_utc or datetime.now(timezone.utc)).astimezone(tz)
+    snoozed = item.get("snoozed_until")
+    if snoozed:
+        if parse_dt_utc(snoozed).astimezone(tz) > now:
+            return False
+    msg_dt_tz = parse_dt_utc(item.get("msg_timestamp")).astimezone(tz)
+    return (now.date() - msg_dt_tz.date()).days >= PINNED_INFO_EXPIRE_DAYS
+
+
+def compute_urgency_metrics(
+    item: dict[str, Any],
+    lifecycle: str,
+    tz_name: str = "Asia/Kolkata",
+    now_utc: datetime | None = None,
+) -> tuple[int, bool]:
+    """Derive effective_urgency (1..5) and is_urgent flag from model score + time proximity.
+
+    Rules:
+    - Undated info is capped at 3.
+    - Effective urgency boosts as due date approaches (<48h / <24h), and decays as overdue age grows.
+    - `is_urgent` is True ONLY if effective_urgency >= 4 AND item is overdue or due within 48h (and not past).
+    """
+    base_urg = max(1, min(5, int(item.get("urgency", 3))))
+    kind = item.get("kind") or "info"
+    due_date_str = item.get("due_date") or item.get("event_date")
+    due_time_str = item.get("due_time")
+
+    if lifecycle == "past":
+        return max(1, base_urg - 2), False
+
+    if kind == "info" and not due_date_str:
+        return min(base_urg, 3), False
+
+    if not due_date_str:
+        return min(base_urg, 4), False
+
+    tz = ZoneInfo(tz_name)
+    now = (now_utc or datetime.now(timezone.utc)).astimezone(tz)
+    try:
+        d = date.fromisoformat(str(due_date_str))
+    except ValueError:
+        return min(base_urg, 3), False
+
+    hh, mm = 23, 59
+    if due_time_str and re.match(r"^\d{1,2}:\d{2}$", str(due_time_str).strip()):
+        ph, pm = [int(p) for p in str(due_time_str).strip().split(":")]
+        if 0 <= ph <= 23 and 0 <= pm <= 59:
+            hh, mm = ph, pm
+
+    due_dt = datetime(d.year, d.month, d.day, hh, mm, tzinfo=tz)
+    hours_until = (due_dt - now).total_seconds() / 3600.0
+
+    if lifecycle == "overdue" or hours_until < 0:
+        days_past = max(0.0, -hours_until / 24.0)
+        if days_past <= 3:
+            eff = max(base_urg, 4) if kind == "deadline" else base_urg
+        elif days_past <= 7:
+            eff = max(1, base_urg - 1)
+        else:
+            eff = max(1, base_urg - 2)
+        return eff, (eff >= 4 and lifecycle == "overdue")
+
+    if hours_until <= 24:
+        eff = min(5, max(base_urg, base_urg + 1) if kind == "deadline" else base_urg)
+    elif hours_until <= 48:
+        eff = max(base_urg, 4) if (kind == "deadline" and base_urg >= 3) else base_urg
+    elif hours_until > 7 * 24:
+        eff = min(base_urg, 3)
+    else:
+        eff = base_urg
+
+    is_urgent = eff >= 4 and hours_until <= 48
+    return eff, is_urgent
+
+
+def _infer_legacy_kind(section: str, tag: str, due_date: str | None) -> str:
+    if section == "events" or tag == "EVENT":
+        return "event"
+    if tag in {"DEADLINE", "EXAM", "JURY", "FORM", "LAB"} and due_date:
+        return "deadline"
+    if tag == "DEADLINE":
+        return "deadline"
+    return "info"
+
+
+class Database:
+    def __init__(self, db_path: Path):
+        self.db_path = db_path
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_db()
+
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(str(self.db_path), timeout=15)
+        conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _init_db(self) -> None:
+        with self.connect() as conn:
+            table_exists = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='updates'"
+            ).fetchone()
+
+            if not table_exists:
+                conn.executescript(SCHEMA_SQL)
+            else:
+                existing_cols = {
+                    row["name"] for row in conn.execute("PRAGMA table_info(updates)").fetchall()
+                }
+                missing = [(col, ddl) for col, ddl in MIGRATION_COLUMNS if col not in existing_cols]
+
+                if missing:
+                    if self.db_path.exists():
+                        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                        backup_path = self.db_path.with_name(f"{self.db_path.name}.bak-{stamp}")
+                        shutil.copy2(self.db_path, backup_path)
+
+                    for col, ddl in missing:
+                        conn.execute(f"ALTER TABLE updates ADD COLUMN {col} {ddl}")
+
+                    conn.execute(
+                        "UPDATE updates SET due_date = event_date WHERE due_date IS NULL AND event_date IS NOT NULL"
+                    )
+                    conn.execute(
+                        "UPDATE updates SET first_seen_at = created_at WHERE first_seen_at IS NULL"
+                    )
+                    legacy_rows = conn.execute("SELECT id, section, tag, due_date FROM updates").fetchall()
+                    for lr in legacy_rows:
+                        conn.execute(
+                            "UPDATE updates SET kind = ? WHERE id = ?",
+                            (_infer_legacy_kind(lr["section"], lr["tag"], lr["due_date"]), lr["id"]),
+                        )
+
+                conn.executescript(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_updates_due_date ON updates(due_date);
+                    CREATE INDEX IF NOT EXISTS idx_updates_dismissed ON updates(dismissed_at);
+                    CREATE TABLE IF NOT EXISTS sync_state (
+                        key TEXT PRIMARY KEY,
+                        value TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS api_usage (
+                        date_utc TEXT PRIMARY KEY,
+                        requests_count INTEGER NOT NULL DEFAULT 0,
+                        messages_processed INTEGER NOT NULL DEFAULT 0
+                    );
+                    """
+                )
+
+            # Backfill subjects from legacy tags if missing or 'General'
+            rows_no_subj = conn.execute(
+                "SELECT id, tag, subject FROM updates WHERE subject IS NULL OR TRIM(subject) = '' OR subject = 'General'"
+            ).fetchall()
+            for r in rows_no_subj:
+                mapped = LEGACY_TAG_TO_SUBJECT.get(r["tag"], "General")
+                if mapped != r["subject"]:
+                    conn.execute("UPDATE updates SET subject = ? WHERE id = ?", (mapped, r["id"]))
+
+            # One-time verb re-classification migration with dry-run log
+            self._run_kind_verb_migration(conn)
+
+    def _run_kind_verb_migration(self, conn: sqlite3.Connection) -> None:
+        done_row = conn.execute(
+            "SELECT value FROM sync_state WHERE key = 'migration_kind_v2_done'"
+        ).fetchone()
+        if done_row and done_row["value"] == "1":
+            return
+
+        candidates = conn.execute(
+            "SELECT id, section, kind, title FROM updates WHERE kind = 'info' AND section != 'lost_found'"
+        ).fetchall()
+
+        dry_run_matches: list[dict[str, Any]] = []
+        for r in candidates:
+            if DEADLINE_VERB_RE.search(r["title"] or ""):
+                dry_run_matches.append({"id": r["id"], "section": r["section"], "title": r["title"]})
+
+        logger.info(
+            "migration_kind_v2 dry-run: %d info rows matched deadline verbs: %s",
+            len(dry_run_matches),
+            [m["id"] for m in dry_run_matches],
+        )
+        conn.execute(
+            "INSERT INTO sync_state (key, value) VALUES ('migration_kind_v2_dry_run_log', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (json.dumps(dry_run_matches),),
+        )
+
+        for m in dry_run_matches:
+            conn.execute("UPDATE updates SET kind = 'deadline' WHERE id = ?", (m["id"],))
+
+        conn.execute(
+            "INSERT INTO sync_state (key, value) VALUES ('migration_kind_v2_done', '1') "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        )
+
+    def get_state(self, key: str, default: str = "") -> str:
+        with self.connect() as conn:
+            row = conn.execute("SELECT value FROM sync_state WHERE key = ?", (key,)).fetchone()
+            return row["value"] if row else default
+
+    def set_state(self, key: str, value: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO sync_state (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+
+    def record_api_usage(self, requests_inc: int, messages_inc: int) -> None:
+        today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO api_usage (date_utc, requests_count, messages_processed) VALUES (?, ?, ?) "
+                "ON CONFLICT(date_utc) DO UPDATE SET "
+                "requests_count = api_usage.requests_count + excluded.requests_count, "
+                "messages_processed = api_usage.messages_processed + excluded.messages_processed",
+                (today_utc, requests_inc, messages_inc),
+            )
+
+    def get_today_usage(self) -> dict[str, int]:
+        today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT requests_count, messages_processed FROM api_usage WHERE date_utc = ?",
+                (today_utc,),
+            ).fetchone()
+            return {
+                "requests_today": int(row["requests_count"]) if row else 0,
+                "messages_today": int(row["messages_processed"]) if row else 0,
+            }
+
+    def has_real_updates(self) -> bool:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM updates WHERE is_demo = 0 AND dismissed_at IS NULL LIMIT 1"
+            ).fetchone()
+            return row is not None
+
+    def upsert_update(self, item: dict[str, Any]) -> int:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        primary_msg_id = int(item["primary_msg_id"])
+        due_date = item.get("due_date") or item.get("event_date") or None
+        due_time = item.get("due_time") or None
+        kind = item.get("kind") or _infer_legacy_kind(item["section"], item.get("tag", "INFO"), due_date)
+        subject = item.get("subject") or LEGACY_TAG_TO_SUBJECT.get(item.get("tag", ""), "General")
+        msg_ts_utc = to_utc_iso(item.get("msg_timestamp", now_iso))
+
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT id, dismissed_at, edited_by_user FROM updates WHERE primary_msg_id = ?",
+                (primary_msg_id,),
+            ).fetchone()
+
+            if existing:
+                if existing["dismissed_at"] is not None:
+                    return 0
+                if existing["edited_by_user"]:
+                    return int(existing["id"])
+
+                conn.execute(
+                    """
+                    UPDATE updates SET
+                        section = ?, tag = ?, kind = ?, subject = ?,
+                        title = ?, summary = ?, urgency = ?,
+                        event_date = ?, due_date = ?, due_time = ?,
+                        confidence = ?, sender_name = ?, sender_role = ?,
+                        source_msg_ids = ?, attachment_name = ?,
+                        original_excerpt = ?, telegram_link = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        item["section"],
+                        item.get("tag", subject.upper()[:10]),
+                        kind,
+                        subject,
+                        item["title"],
+                        item["summary"],
+                        int(item.get("urgency", 3)),
+                        due_date,
+                        due_date,
+                        due_time,
+                        float(item.get("confidence", 1.0)),
+                        item["sender_name"],
+                        item.get("sender_role", ""),
+                        json.dumps(item.get("source_msg_ids", [primary_msg_id])),
+                        item.get("attachment_name", ""),
+                        item.get("original_excerpt", ""),
+                        item.get("telegram_link", ""),
+                        existing["id"],
+                    ),
+                )
+                return int(existing["id"])
+
+            cur = conn.execute(
+                """
+                INSERT INTO updates (
+                    section, tag, kind, subject, title, summary, urgency,
+                    event_date, due_date, due_time, confidence, supersedes_id,
+                    sender_name, sender_role, primary_msg_id, source_msg_ids,
+                    attachment_name, original_excerpt, telegram_link,
+                    status, is_demo, dismissed_at, edited_by_user,
+                    acknowledged_at, first_seen_at, last_seen_at,
+                    snoozed_until, history, suggested_change, msg_timestamp, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL, ?, NULL, NULL, ?, NULL, ?, ?)
+                """,
+                (
+                    item["section"],
+                    item.get("tag", subject.upper()[:10]),
+                    kind,
+                    subject,
+                    item["title"],
+                    item["summary"],
+                    int(item.get("urgency", 3)),
+                    due_date,
+                    due_date,
+                    due_time,
+                    float(item.get("confidence", 1.0)),
+                    item.get("supersedes_id"),
+                    item["sender_name"],
+                    item.get("sender_role", ""),
+                    primary_msg_id,
+                    json.dumps(item.get("source_msg_ids", [primary_msg_id])),
+                    item.get("attachment_name", ""),
+                    item.get("original_excerpt", ""),
+                    item.get("telegram_link", ""),
+                    item.get("status", "active"),
+                    int(item.get("is_demo", 0)),
+                    item.get("first_seen_at", now_iso),
+                    json.dumps(item.get("history", [])),
+                    msg_ts_utc,
+                    now_iso,
+                ),
+            )
+            return int(cur.lastrowid or 0)
+
+    def apply_supersede(
+        self,
+        target_id: int,
+        patch: dict[str, Any],
+        source_msg_id: int,
+        change_note: str = "",
+    ) -> dict[str, Any] | None:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM updates WHERE id = ? AND dismissed_at IS NULL",
+                (target_id,),
+            ).fetchone()
+            if not row:
+                return None
+
+            existing = self._row_to_dict(row)
+            new_due_date = patch.get("due_date") if patch.get("due_date") is not None else existing.get("due_date")
+            new_due_time = patch.get("due_time") if patch.get("due_time") is not None else existing.get("due_time")
+            new_title = patch.get("title") or existing["title"]
+            new_summary = patch.get("summary") or existing["summary"]
+            note = change_note.strip() or (
+                f"Updated due date from {existing.get('due_date') or 'undated'} to {new_due_date}"
+                if new_due_date != existing.get("due_date")
+                else "Updated from follow-up message"
+            )
+
+            if existing["edited_by_user"]:
+                suggestion = {
+                    "title": new_title,
+                    "summary": new_summary,
+                    "due_date": new_due_date,
+                    "due_time": new_due_time,
+                    "urgency": int(patch.get("urgency", existing["urgency"])),
+                    "note": note,
+                    "source_msg_id": source_msg_id,
+                    "detected_at": now_iso,
+                }
+                conn.execute(
+                    "UPDATE updates SET suggested_change = ? WHERE id = ?",
+                    (json.dumps(suggestion), target_id),
+                )
+                updated_row = conn.execute("SELECT * FROM updates WHERE id = ?", (target_id,)).fetchone()
+                return self._row_to_dict(updated_row) if updated_row else None
+
+            history = list(existing.get("history") or [])
+            history.append(
+                {
+                    "changed_at": now_iso,
+                    "note": note,
+                    "old_title": existing["title"],
+                    "old_due_date": existing.get("due_date"),
+                    "old_due_time": existing.get("due_time"),
+                    "new_due_date": new_due_date,
+                    "new_due_time": new_due_time,
+                    "source_msg_id": source_msg_id,
+                }
+            )
+            sources = list(existing.get("source_msg_ids") or [])
+            if source_msg_id not in sources:
+                sources.append(source_msg_id)
+
+            conn.execute(
+                """
+                UPDATE updates SET
+                    title = ?, summary = ?, urgency = ?,
+                    event_date = ?, due_date = ?, due_time = ?,
+                    subject = ?, kind = ?, source_msg_ids = ?,
+                    history = ?, supersedes_id = ?
+                WHERE id = ?
+                """,
+                (
+                    new_title,
+                    new_summary,
+                    max(existing["urgency"], int(patch.get("urgency", existing["urgency"]))),
+                    new_due_date,
+                    new_due_date,
+                    new_due_time,
+                    patch.get("subject") or existing.get("subject"),
+                    patch.get("kind") or existing.get("kind"),
+                    json.dumps(sources),
+                    json.dumps(history),
+                    source_msg_id,
+                    target_id,
+                ),
+            )
+            updated_row = conn.execute("SELECT * FROM updates WHERE id = ?", (target_id,)).fetchone()
+            return self._row_to_dict(updated_row) if updated_row else None
+
+    def accept_suggested_change(self, update_id: int) -> dict[str, Any] | None:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            if not row:
+                return None
+            existing = self._row_to_dict(row)
+            sugg = existing.get("suggested_change")
+            if not sugg:
+                return existing
+
+            history = list(existing.get("history") or [])
+            history.append(
+                {
+                    "changed_at": now_iso,
+                    "note": sugg.get("note", "Accepted suggested change"),
+                    "old_due_date": existing.get("due_date"),
+                    "new_due_date": sugg.get("due_date"),
+                    "source_msg_id": sugg.get("source_msg_id"),
+                }
+            )
+            sources = list(existing.get("source_msg_ids") or [])
+            if sugg.get("source_msg_id") and sugg["source_msg_id"] not in sources:
+                sources.append(sugg["source_msg_id"])
+
+            conn.execute(
+                """
+                UPDATE updates SET
+                    title = ?, summary = ?, due_date = ?, event_date = ?,
+                    due_time = ?, urgency = ?, history = ?, source_msg_ids = ?,
+                    suggested_change = NULL
+                WHERE id = ?
+                """,
+                (
+                    sugg.get("title") or existing["title"],
+                    sugg.get("summary") or existing["summary"],
+                    sugg.get("due_date"),
+                    sugg.get("due_date"),
+                    sugg.get("due_time"),
+                    int(sugg.get("urgency", existing["urgency"])),
+                    json.dumps(history),
+                    json.dumps(sources),
+                    update_id,
+                ),
+            )
+            updated = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            return self._row_to_dict(updated) if updated else None
+
+    def ignore_suggested_change(self, update_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            conn.execute("UPDATE updates SET suggested_change = NULL WHERE id = ?", (update_id,))
+            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            return self._row_to_dict(row) if row else None
+
+    def snooze_archive_prompt(self, update_id: int, days: int = 30) -> dict[str, Any] | None:
+        until = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+        with self.connect() as conn:
+            conn.execute("UPDATE updates SET snoozed_until = ? WHERE id = ?", (until, update_id))
+            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            return self._row_to_dict(row) if row else None
+
+    def get_open_items_context(
+        self,
+        batch_text: str = "",
+        tz_name: str = "Asia/Kolkata",
+        now_utc: datetime | None = None,
+        info_archive_days: int = 7,
+        limit: int = 25,
+    ) -> list[dict[str, Any]]:
+        items = self.list_updates(
+            include_past=False,
+            tz_name=tz_name,
+            now_utc=now_utc,
+            info_archive_days=info_archive_days,
+        )
+        batch_lower = batch_text.lower()
+        batch_words = set(re.findall(r"[a-z0-9]{4,}", batch_lower))
+
+        def relevance(item: dict[str, Any]) -> tuple:
+            score = 0
+            subj = (item.get("subject") or "").lower()
+            if subj and subj in batch_lower:
+                score += 50
+            title_words = set(re.findall(r"[a-z0-9]{4,}", (item.get("title") or "").lower()))
+            score += 15 * len(title_words & batch_words)
+            lc = item.get("lifecycle", "undated")
+            if lc in {"overdue", "today", "tomorrow", "this_week"}:
+                score += 30
+            elif item.get("due_date"):
+                score += 10
+            due_sort = item.get("due_date") or "9999-12-31"
+            ts_epoch = parse_dt_utc(item.get("msg_timestamp")).timestamp()
+            return (-score, due_sort, -ts_epoch)
+
+        ranked = sorted(items, key=relevance)[:limit]
+        return [
+            {
+                "id": it["id"],
+                "title": it["title"],
+                "due_date": it.get("due_date"),
+                "due_time": it.get("due_time"),
+                "kind": it.get("kind"),
+                "subject": it.get("subject"),
+            }
+            for it in ranked
+        ]
+
+    def list_updates(
+        self,
+        section: str | None = None,
+        status: str | None = None,
+        kind: str | None = None,
+        subject: list[str] | str | None = None,
+        tag: str | None = None,
+        event_date: str | None = None,
+        search: str | None = None,
+        min_urgency: int | None = None,
+        has_attachment: bool | None = None,
+        sender: str | None = None,
+        include_past: bool = False,
+        include_demo: bool | None = None,
+        tz_name: str = "Asia/Kolkata",
+        now_utc: datetime | None = None,
+        info_archive_days: int = 7,
+    ) -> list[dict[str, Any]]:
+        clauses = ["dismissed_at IS NULL"]
+        params: list[Any] = []
+
+        if include_demo is False or (include_demo is None and self.has_real_updates()):
+            clauses.append("is_demo = 0")
+
+        if section and section != "all":
+            clauses.append("section = ?")
+            params.append(section)
+        if status and status != "all":
+            clauses.append("status = ?")
+            params.append(status)
+        if kind and kind != "all":
+            clauses.append("kind = ?")
+            params.append(kind)
+        if subject:
+            subj_list = [s.strip() for s in (subject if isinstance(subject, list) else subject.split(",")) if s.strip()]
+            if subj_list:
+                placeholders = ",".join("?" for _ in subj_list)
+                clauses.append(f"LOWER(COALESCE(subject, '')) IN ({placeholders})")
+                params.extend([s.lower() for s in subj_list])
+        if tag and tag != "ALL":
+            clauses.append("tag = ?")
+            params.append(tag)
+        if event_date:
+            if event_date == "undated":
+                clauses.append("due_date IS NULL")
+            else:
+                clauses.append("due_date = ?")
+                params.append(event_date)
+        if has_attachment is True:
+            clauses.append("attachment_name IS NOT NULL AND attachment_name != ''")
+        if sender:
+            clauses.append("LOWER(sender_name) LIKE ?")
+            params.append(f"%{sender.strip().lower()}%")
+        if search:
+            like = f"%{search.strip()}%"
+            clauses.append(
+                "(title LIKE ? OR summary LIKE ? OR sender_name LIKE ? OR attachment_name LIKE ? OR original_excerpt LIKE ? OR COALESCE(subject, '') LIKE ?)"
+            )
+            params.extend([like, like, like, like, like, like])
+
+        last_visit_iso = self.get_state("last_visit_at", "")
+        last_visit_dt = parse_dt_utc(last_visit_iso) if last_visit_iso else None
+
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM updates WHERE {' AND '.join(clauses)}",
+                params,
+            ).fetchall()
+
+        enriched: list[dict[str, Any]] = []
+        for r in rows:
+            d = self._row_to_dict(r)
+            lc = compute_lifecycle(d, tz_name=tz_name, now_utc=now_utc, info_archive_days=info_archive_days)
+            if not include_past and lc == "past":
+                continue
+
+            eff_urg, is_urg = compute_urgency_metrics(d, lc, tz_name=tz_name, now_utc=now_utc)
+            if min_urgency is not None and eff_urg < min_urgency:
+                continue
+
+            d["lifecycle"] = lc
+            d["effective_urgency"] = eff_urg
+            d["is_urgent"] = is_urg
+            d["archive_prompt"] = compute_archive_prompt(d, lc, tz_name=tz_name, now_utc=now_utc)
+            d["has_attachment"] = bool(d.get("attachment_name"))
+            if last_visit_dt and d.get("first_seen_at") and lc != "past":
+                d["is_new"] = parse_dt_utc(d["first_seen_at"]) > last_visit_dt
+            else:
+                d["is_new"] = False
+            enriched.append(d)
+
+        enriched.sort(
+            key=lambda it: (
+                0 if it["lifecycle"] != "past" else 1,
+                LIFECYCLE_ORDER.get(it["lifecycle"], 5),
+                0 if it["status"] == "pinned" else 1,
+                it.get("due_date") or "9999-12-31",
+                it.get("due_time") or "23:59",
+                -int(it.get("effective_urgency", it.get("urgency", 3))),
+                -parse_dt_utc(it.get("msg_timestamp")).timestamp(),
+            )
+        )
+        return enriched
+
+    def get_counts(
+        self,
+        section: str | None = None,
+        tz_name: str = "Asia/Kolkata",
+        now_utc: datetime | None = None,
+        info_archive_days: int = 7,
+    ) -> dict[str, Any]:
+        all_items = self.list_updates(
+            include_past=True,
+            tz_name=tz_name,
+            now_utc=now_utc,
+            info_archive_days=info_archive_days,
+        )
+
+        counts: dict[str, Any] = {
+            "academic": 0,
+            "events": 0,
+            "lost_found": 0,
+            "all": 0,
+            "done": 0,
+            "past": 0,
+            "urgent": 0,
+            "overdue": 0,
+            "due_today": 0,
+            "undated": 0,
+            "new_since_last_visit": 0,
+            "active_section": section or "all",
+            "subjects": [],
+            "senders": [],
+            "event_dates": [],
+            "date_meta": {},
+        }
+
+        subjects_set: set[str] = set()
+        senders_set: set[str] = set()
+        date_meta: dict[str, dict[str, Any]] = {}
+        target_sec = section if section and section != "all" else None
+
+        for it in all_items:
+            lc = it["lifecycle"]
+            sec = it["section"]
+            if lc == "past":
+                if target_sec is None or sec == target_sec:
+                    counts["past"] += 1
+                    if it["status"] == "done":
+                        counts["done"] += 1
+                continue
+
+            # Section nav counts always reflect all sections
+            counts[sec] += 1
+            counts["all"] += 1
+
+            # Shortcut & calendar counts follow the active section
+            if target_sec is not None and sec != target_sec:
+                continue
+
+            if it.get("is_new"):
+                counts["new_since_last_visit"] += 1
+            if it.get("is_urgent"):
+                counts["urgent"] += 1
+            if lc == "overdue":
+                counts["overdue"] += 1
+            elif lc == "today":
+                counts["due_today"] += 1
+            elif lc == "undated":
+                counts["undated"] += 1
+
+            if it.get("subject"):
+                subjects_set.add(it["subject"])
+            if it.get("sender_name"):
+                senders_set.add(it["sender_name"])
+
+            dd = it.get("due_date")
+            if dd:
+                entry = date_meta.setdefault(dd, {"count": 0, "has_urgent": False})
+                entry["count"] += 1
+                if it.get("is_urgent"):
+                    entry["has_urgent"] = True
+
+        counts["subjects"] = sorted(subjects_set)
+        counts["senders"] = sorted(senders_set)
+        counts["event_dates"] = sorted(date_meta.keys())
+        counts["date_meta"] = date_meta
+        return counts
+
+    def update_status(self, update_id: int, status: str) -> dict[str, Any] | None:
+        if status not in {"active", "done", "pinned"}:
+            raise ValueError("Invalid status")
+        with self.connect() as conn:
+            conn.execute("UPDATE updates SET status = ? WHERE id = ?", (status, update_id))
+            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            return self._row_to_dict(row) if row else None
+
+    def edit_update(self, update_id: int, fields: dict[str, Any]) -> dict[str, Any] | None:
+        allowed = {"title", "summary", "due_date", "due_time", "section", "kind", "subject"}
+        updates_map = {k: v for k, v in fields.items() if k in allowed}
+        if "due_date" in updates_map:
+            updates_map["event_date"] = updates_map["due_date"]
+        if not updates_map:
+            return None
+
+        updates_map["edited_by_user"] = 1
+        set_clause = ", ".join(f"{k} = ?" for k in updates_map)
+        params = list(updates_map.values()) + [update_id]
+
+        with self.connect() as conn:
+            conn.execute(f"UPDATE updates SET {set_clause} WHERE id = ?", params)
+            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            return self._row_to_dict(row) if row else None
+
+    def acknowledge_update(self, update_id: int) -> dict[str, Any] | None:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE updates SET acknowledged_at = ? WHERE id = ?",
+                (now_iso, update_id),
+            )
+            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            return self._row_to_dict(row) if row else None
+
+    def unacknowledge_update(self, update_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE updates SET acknowledged_at = NULL, status = 'active' WHERE id = ?",
+                (update_id,),
+            )
+            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            return self._row_to_dict(row) if row else None
+
+    def dismiss_update(self, update_id: int) -> bool:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE updates SET dismissed_at = ? WHERE id = ? AND dismissed_at IS NULL",
+                (now_iso, update_id),
+            )
+            return cur.rowcount > 0
+
+    def restore_update(self, update_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            conn.execute("UPDATE updates SET dismissed_at = NULL WHERE id = ?", (update_id,))
+            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            return self._row_to_dict(row) if row else None
+
+    def clear_past(
+        self,
+        section: str | None = None,
+        tz_name: str = "Asia/Kolkata",
+        now_utc: datetime | None = None,
+        info_archive_days: int = 7,
+    ) -> list[int]:
+        all_items = self.list_updates(
+            section=section,
+            include_past=True,
+            tz_name=tz_name,
+            now_utc=now_utc,
+            info_archive_days=info_archive_days,
+        )
+        past_ids = [it["id"] for it in all_items if it["lifecycle"] == "past"]
+        if not past_ids:
+            return []
+        now_iso = datetime.now(timezone.utc).isoformat()
+        placeholders = ",".join("?" for _ in past_ids)
+        with self.connect() as conn:
+            conn.execute(
+                f"UPDATE updates SET dismissed_at = ? WHERE id IN ({placeholders})",
+                [now_iso, *past_ids],
+            )
+        return past_ids
+
+    def restore_many(self, ids: list[int]) -> int:
+        if not ids:
+            return 0
+        placeholders = ",".join("?" for _ in ids)
+        with self.connect() as conn:
+            cur = conn.execute(
+                f"UPDATE updates SET dismissed_at = NULL WHERE id IN ({placeholders})",
+                ids,
+            )
+            return cur.rowcount
+
+    def mark_seen(self) -> str:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        self.set_state("last_visit_at", now_iso)
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE updates SET last_seen_at = ? WHERE dismissed_at IS NULL",
+                (now_iso,),
+            )
+        return now_iso
+
+    def clear_demo(self) -> int:
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM updates WHERE is_demo = 1")
+            return cur.rowcount
+
+    def delete_update(self, update_id: int) -> bool:
+        return self.dismiss_update(update_id)
+
+    def has_any_updates(self) -> bool:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) as cnt FROM updates WHERE dismissed_at IS NULL"
+            ).fetchone()
+            return bool(row and row["cnt"] > 0)
+
+    def seed_demo_data(self, reference_now: datetime | None = None, tz_name: str = "Asia/Kolkata") -> int:
+        tz = ZoneInfo(tz_name)
+        now = (reference_now or datetime.now(timezone.utc)).astimezone(tz)
+        today = now.strftime("%Y-%m-%d")
+        tomorrow = (now + timedelta(days=1)).strftime("%Y-%m-%d")
+        in_two_days = (now + timedelta(days=2)).strftime("%Y-%m-%d")
+        in_four_days = (now + timedelta(days=4)).strftime("%Y-%m-%d")
+
+        samples = [
+            {
+                "section": "academic",
+                "tag": "JURY",
+                "kind": "deadline",
+                "subject": "Jury",
+                "title": "Design Jury guidelines & evaluation rubric PDF shared",
+                "summary": "Review sheets and jury panel order for Thursday are in the attached PDF. Bring 2 printed A3 boards.",
+                "urgency": 5,
+                "due_date": in_two_days,
+                "due_time": "10:00",
+                "confidence": 0.96,
+                "sender_name": "Ananya Verma",
+                "sender_role": "CR",
+                "primary_msg_id": 900101,
+                "source_msg_ids": [900101, 900102],
+                "attachment_name": "Sem5_Final_Jury_Schedule_v2.pdf",
+                "original_excerpt": "guys this is all of the jury ka pdf, just check it out before thursday.. panel order bhi andar hai",
+                "telegram_link": "",
+                "status": "active",
+                "is_demo": 1,
+                "msg_timestamp": (now - timedelta(minutes=38)).astimezone(timezone.utc).isoformat(),
+            },
+            {
+                "section": "academic",
+                "tag": "PROF",
+                "kind": "deadline",
+                "subject": "DBMS",
+                "title": "DBMS Lab record sign-off mandatory by tomorrow 4:00 PM",
+                "summary": "Missing lab records will not be signed later and will forfeit internal evaluation marks.",
+                "urgency": 5,
+                "due_date": tomorrow,
+                "due_time": "16:00",
+                "confidence": 0.94,
+                "sender_name": "Prof. R. Mehta",
+                "sender_role": "Prof",
+                "primary_msg_id": 900105,
+                "source_msg_ids": [900105],
+                "attachment_name": "",
+                "original_excerpt": "If you think you can stroll in next week for lab signatures, don't bother coming to my cabin. Tomorrow 4 PM is the absolute cutoff.",
+                "telegram_link": "",
+                "status": "active",
+                "is_demo": 1,
+                "msg_timestamp": (now - timedelta(hours=2)).astimezone(timezone.utc).isoformat(),
+            },
+            {
+                "section": "academic",
+                "tag": "CLASS",
+                "kind": "info",
+                "subject": "Signals",
+                "title": "Morning Signals lecture shifted to Room 204 at 9:30 AM",
+                "summary": "Tomorrow's 9:00 AM Signals & Systems class starts 30 mins late in Block B, Room 204 instead of LT-1.",
+                "urgency": 4,
+                "due_date": tomorrow,
+                "due_time": "09:30",
+                "confidence": 0.92,
+                "sender_name": "Kabir Nair",
+                "sender_role": "CR",
+                "primary_msg_id": 900112,
+                "source_msg_ids": [900110, 900112],
+                "attachment_name": "",
+                "original_excerpt": "kal 9 baje signals class LT-1 me nahi hai, sir bole 9:30 pe 204 me aana hai",
+                "telegram_link": "",
+                "status": "active",
+                "is_demo": 1,
+                "msg_timestamp": (now - timedelta(hours=3, minutes=20)).astimezone(timezone.utc).isoformat(),
+            },
+            {
+                "section": "academic",
+                "tag": "FORM",
+                "kind": "deadline",
+                "subject": "Forms",
+                "title": "Elective preference Google Form closes tonight 11:59 PM",
+                "summary": "All 5th-semester students must lock their open-elective choices before midnight or get auto-assigned.",
+                "urgency": 4,
+                "due_date": today,
+                "due_time": "23:59",
+                "confidence": 0.95,
+                "sender_name": "Academic Office",
+                "sender_role": "Admin",
+                "primary_msg_id": 900118,
+                "source_msg_ids": [900118],
+                "attachment_name": "",
+                "original_excerpt": "Reminder: fill the open elective preference link tonight before 11:59 pm, portal locks automatically.",
+                "telegram_link": "",
+                "status": "active",
+                "is_demo": 1,
+                "msg_timestamp": (now - timedelta(hours=5)).astimezone(timezone.utc).isoformat(),
+            },
+            {
+                "section": "academic",
+                "tag": "PDF",
+                "kind": "info",
+                "subject": "Networks",
+                "title": "Unit 3 & 4 Computer Networks handwritten notes + PYQs",
+                "summary": "Compiled lecture slides and last 3 years' mid-sem question papers uploaded for next week's quiz.",
+                "urgency": 3,
+                "due_date": None,
+                "due_time": None,
+                "confidence": 0.91,
+                "sender_name": "Devansh",
+                "sender_role": "",
+                "primary_msg_id": 900125,
+                "source_msg_ids": [900125],
+                "attachment_name": "CN_Unit3_Unit4_PYQ_Bundle.pdf",
+                "original_excerpt": "here's the unit 3-4 notes + pyq pdf jo log maang rahe the",
+                "telegram_link": "",
+                "status": "active",
+                "is_demo": 1,
+                "msg_timestamp": (now - timedelta(hours=7)).astimezone(timezone.utc).isoformat(),
+            },
+            {
+                "section": "events",
+                "tag": "EVENT",
+                "kind": "event",
+                "subject": "HackSprint",
+                "title": "HackSprint 24h internal team registration closes Friday",
+                "summary": "Robotics & Dev Club qualifier round is this weekend in Auditorium 2. Teams of 2–4 members.",
+                "urgency": 2,
+                "due_date": in_four_days,
+                "due_time": "18:00",
+                "confidence": 0.9,
+                "sender_name": "Tanya Kapoor",
+                "sender_role": "Club Lead",
+                "primary_msg_id": 900201,
+                "source_msg_ids": [900201],
+                "attachment_name": "",
+                "original_excerpt": "Hey folks, HackSprint team registrations close this Friday evening, pizza + goodies for finalists!",
+                "telegram_link": "",
+                "status": "active",
+                "is_demo": 1,
+                "msg_timestamp": (now - timedelta(hours=4)).astimezone(timezone.utc).isoformat(),
+            },
+            {
+                "section": "lost_found",
+                "tag": "LOST",
+                "kind": "info",
+                "subject": "Lost",
+                "title": "Lost black matte Milton bottle near Canteen table 4",
+                "summary": "Left around 1:30 PM after lunch; has a blue sticker on the cap.",
+                "urgency": 1,
+                "due_date": None,
+                "due_time": None,
+                "confidence": 0.89,
+                "sender_name": "Aarav S.",
+                "sender_role": "",
+                "primary_msg_id": 900301,
+                "source_msg_ids": [900301],
+                "attachment_name": "",
+                "original_excerpt": "bhai canteen table 4 pe black milton bottle reh gayi kisi ko mili kya?",
+                "telegram_link": "",
+                "status": "active",
+                "is_demo": 1,
+                "msg_timestamp": (now - timedelta(hours=1, minutes=45)).astimezone(timezone.utc).isoformat(),
+            },
+        ]
+        count = 0
+        for item in samples:
+            if self.upsert_update(item) > 0:
+                count += 1
+        return count
+
+    @staticmethod
+    def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        for json_key, fallback in [("source_msg_ids", []), ("history", []), ("suggested_change", None)]:
+            raw_val = d.get(json_key)
+            if raw_val:
+                try:
+                    d[json_key] = json.loads(raw_val)
+                except json.JSONDecodeError:
+                    d[json_key] = fallback
+            else:
+                d[json_key] = fallback
+
+        d["is_demo"] = bool(d.get("is_demo", 0))
+        d["edited_by_user"] = bool(d.get("edited_by_user", 0))
+        d["due_date"] = d.get("due_date") or d.get("event_date")
+        d["event_date"] = d["due_date"]
+        return d

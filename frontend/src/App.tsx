@@ -1,0 +1,979 @@
+import {
+  AlertTriangle,
+  BookOpen,
+  Calendar,
+  CalendarDays,
+  ChevronDown,
+  ChevronRight,
+  Layers,
+  PackageSearch,
+  RefreshCw,
+  RotateCcw,
+  Settings,
+  Trash2,
+} from 'lucide-react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AnalogClockCard } from './components/AnalogClockCard'
+import { AnimatedRow, CountUp } from './components/AnimatedPrimitives'
+import { FilterBar, type FilterState } from './components/FilterBar'
+import { MiniCalendarCard } from './components/MiniCalendarCard'
+import { SettingsDrawer } from './components/SettingsDrawer'
+import { TodaySummaryCard } from './components/TodaySummaryCard'
+import { UpdateRow, type EditFieldsPayload } from './components/UpdateRow'
+import type {
+  LifecycleBucket,
+  PulseUpdate,
+  SectionCounts,
+  SectionKey,
+  StatusInfo,
+  UpdateStatus,
+} from './types'
+import { formatRelativeAge, groupUpdatesByLifecycle } from './utils/grouping'
+import { parseUrlState, serializeUrlState } from './utils/urlState'
+
+const SECTION_META: {
+  key: SectionKey
+  label: string
+  shortLabel: string
+  subtitle: string
+  icon: typeof BookOpen
+}[] = [
+  {
+    key: 'academic',
+    label: 'Academic & Important',
+    shortLabel: 'Academic',
+    subtitle: 'Deadlines, juries, class notices & course resources',
+    icon: BookOpen,
+  },
+  {
+    key: 'events',
+    label: 'Events & Clubs',
+    shortLabel: 'Events',
+    subtitle: 'Hackathons, workshops, auditions & campus events',
+    icon: CalendarDays,
+  },
+  {
+    key: 'lost_found',
+    label: 'Lost & Found',
+    shortLabel: 'Lost/Found',
+    subtitle: 'Misplaced items & campus finds',
+    icon: PackageSearch,
+  },
+  {
+    key: 'all',
+    label: 'All Updates',
+    shortLabel: 'All',
+    subtitle: 'Combined chronological planner',
+    icon: Layers,
+  },
+]
+
+const EASE_OUT_EXPO: [number, number, number, number] = [0.23, 1, 0.32, 1]
+const COLLAPSE_STORAGE_KEY = 'cp_group_collapse_v1'
+const DEV_MODE_KEY = 'cp_dev_mode_v1'
+const CLOCK_PREF_KEY = 'cp_show_clock_v1'
+const GROUP_CAP = 5
+
+interface UndoToastState {
+  message: string
+  onUndo?: () => Promise<void> | void
+}
+
+function loadJsonStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw ? (JSON.parse(raw) as T) : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function msUntilNextMidnight(timezone: string): number {
+  const now = new Date()
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  })
+    .formatToParts(now)
+    .reduce<Record<string, number>>((acc, p) => {
+      if (p.type !== 'literal') acc[p.type] = Number(p.value)
+      return acc
+    }, {})
+  const secsPassed = (parts.hour || 0) * 3600 + (parts.minute || 0) * 60 + (parts.second || 0)
+  return Math.max(5000, (86400 - secsPassed + 2) * 1000)
+}
+
+export default function App() {
+  const reduced = useReducedMotion()
+  const searchRef = useRef<HTMLInputElement>(null)
+  const initialUrl = useMemo(() => parseUrlState(window.location.search), [])
+
+  const [section, setSection] = useState<SectionKey>(initialUrl.section)
+  const [filters, setFilters] = useState<FilterState>(initialUrl.filters)
+
+  const [updates, setUpdates] = useState<PulseUpdate[]>([])
+  const [counts, setCounts] = useState<SectionCounts>({
+    academic: 0,
+    events: 0,
+    lost_found: 0,
+    all: 0,
+    done: 0,
+    past: 0,
+    urgent: 0,
+    overdue: 0,
+    due_today: 0,
+    undated: 0,
+    new_since_last_visit: 0,
+    subjects: [],
+    senders: [],
+    event_dates: [],
+    date_meta: {},
+  })
+  const [statusInfo, setStatusInfo] = useState<StatusInfo | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [fetchError, setFetchError] = useState<string | null>(null)
+  const [syncing, setSyncing] = useState(false)
+  const [toast, setToast] = useState<UndoToastState | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
+
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [mobilePlannerOpen, setMobilePlannerOpen] = useState(false)
+  const [developerMode, setDeveloperMode] = useState<boolean>(() => loadJsonStorage(DEV_MODE_KEY, false))
+  const [showAnalogClock, setShowAnalogClock] = useState<boolean>(() => loadJsonStorage(CLOCK_PREF_KEY, false))
+
+  const [collapsePrefs, setCollapsePrefs] = useState<Partial<Record<LifecycleBucket, boolean>>>(() =>
+    loadJsonStorage(COLLAPSE_STORAGE_KEY, {})
+  )
+  const [expandedCaps, setExpandedCaps] = useState<Partial<Record<LifecycleBucket, boolean>>>({})
+
+  const [focusedIndex, setFocusedIndex] = useState<number>(-1)
+  const [editTrigger, setEditTrigger] = useState(0)
+
+  const initialMountAnimDoneRef = useRef(false)
+  const [animateInitial, setAnimateInitial] = useState(true)
+
+  const showToast = useCallback((message: string, onUndo?: () => Promise<void> | void) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    setToast({ message, onUndo })
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null)
+    }, 6000)
+  }, [])
+
+  // Sync URL query string when section or filters change
+  useEffect(() => {
+    const qs = serializeUrlState({ section, filters })
+    const nextUrl = `${window.location.pathname}${qs}`
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      window.history.replaceState(null, '', nextUrl)
+    }
+  }, [section, filters])
+
+  const fetchData = useCallback(async () => {
+    setFetchError(null)
+    try {
+      const params = new URLSearchParams()
+      if (section !== 'all') params.set('section', section)
+      if (filters.kind !== 'all') params.set('kind', filters.kind)
+      for (const s of filters.subjects) params.append('subject', s)
+      if (filters.selectedDate) params.set('date', filters.selectedDate)
+      if (filters.q.trim()) params.set('q', filters.q.trim())
+      if (filters.urgentOnly) params.set('urgency_min', '4')
+      if (filters.hasAttachment) params.set('has_attachment', 'true')
+      if (filters.sender) params.set('sender', filters.sender)
+      params.set('include_past', 'true')
+
+      const [uRes, cRes, sRes] = await Promise.all([
+        fetch(`/api/updates?${params.toString()}`),
+        fetch(`/api/counts?section=${encodeURIComponent(section)}`),
+        fetch('/api/status'),
+      ])
+      if (!uRes.ok || !cRes.ok || !sRes.ok) {
+        throw new Error('Could not reach Campus Pulse backend')
+      }
+      const [uData, cData, sData] = await Promise.all([uRes.json(), cRes.json(), sRes.json()])
+      setUpdates(uData.items || [])
+      setCounts(cData)
+      setStatusInfo(sData)
+    } catch (err) {
+      setFetchError(err instanceof Error ? err.message : 'Failed to load updates')
+    } finally {
+      setLoading(false)
+      if (!initialMountAnimDoneRef.current) {
+        initialMountAnimDoneRef.current = true
+        window.setTimeout(() => setAnimateInitial(false), 450)
+      }
+    }
+  }, [section, filters])
+
+  useEffect(() => {
+    fetchData()
+  }, [fetchData])
+
+  // Mark updates seen after initial load so "New" highlights clear on next visit
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      fetch('/api/seen', { method: 'POST' }).catch(() => {})
+    }, 3000)
+    return () => window.clearTimeout(t)
+  }, [])
+
+  // Refetch on window focus & at local midnight so overnight tabs never go stale
+  useEffect(() => {
+    const onFocus = () => fetchData()
+    window.addEventListener('focus', onFocus)
+
+    const tz = statusInfo?.timezone || 'Asia/Kolkata'
+    const midnightTimer = window.setTimeout(() => {
+      fetchData()
+    }, msUntilNextMidnight(tz))
+
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      window.clearTimeout(midnightTimer)
+    }
+  }, [fetchData, statusInfo?.timezone])
+
+  function updateFilters(patch: Partial<FilterState>) {
+    setFilters((prev) => ({ ...prev, ...patch }))
+  }
+
+  function clearAllFilters() {
+    setFilters({
+      q: '',
+      kind: 'all',
+      subjects: [],
+      urgentOnly: false,
+      hasAttachment: false,
+      sender: '',
+      selectedDate: null,
+      scope: 'focused',
+    })
+  }
+
+  function toggleGroupOpen(key: LifecycleBucket, currentOpen: boolean) {
+    if (key === 'overdue') return // Overdue stays always expanded
+    const next = { ...collapsePrefs, [key]: !currentOpen }
+    setCollapsePrefs(next)
+    localStorage.setItem(COLLAPSE_STORAGE_KEY, JSON.stringify(next))
+  }
+
+  const hasAnyActiveFilter =
+    Boolean(filters.q.trim()) ||
+    filters.kind !== 'all' ||
+    filters.subjects.length > 0 ||
+    filters.urgentOnly ||
+    filters.hasAttachment ||
+    Boolean(filters.sender) ||
+    Boolean(filters.selectedDate)
+
+  const grouped = useMemo(
+    () =>
+      groupUpdatesByLifecycle(updates, {
+        focusedOnly: filters.scope === 'focused' && !hasAnyActiveFilter,
+      }),
+    [updates, filters.scope, hasAnyActiveFilter]
+  )
+
+  const flatVisibleItems = useMemo(() => {
+    const list: PulseUpdate[] = []
+    for (const g of grouped) {
+      const isOpen =
+        g.key === 'overdue'
+          ? true
+          : collapsePrefs[g.key] !== undefined
+            ? Boolean(collapsePrefs[g.key])
+            : g.key === 'past'
+              ? false
+              : g.key === 'undated'
+                ? g.items.length <= 5
+                : true
+      if (!isOpen) continue
+      const showAllInGroup = Boolean(expandedCaps[g.key]) || g.items.length <= GROUP_CAP
+      const sliced = showAllInGroup ? g.items : g.items.slice(0, GROUP_CAP)
+      list.push(...sliced)
+    }
+    return list
+  }, [grouped, collapsePrefs, expandedCaps])
+
+  const handleStatusChange = useCallback(
+    async (id: number, nextStatus: UpdateStatus) => {
+      setUpdates((prev) =>
+        prev.map((u) =>
+          u.id === id
+            ? {
+                ...u,
+                status: nextStatus,
+                acknowledged_at: nextStatus === 'active' ? null : u.acknowledged_at,
+                lifecycle: nextStatus === 'done' ? 'past' : u.lifecycle,
+              }
+            : u
+        )
+      )
+      try {
+        const res = await fetch(`/api/updates/${id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: nextStatus }),
+        })
+        if (!res.ok) throw new Error('Update failed')
+        fetchData()
+      } catch {
+        fetchData()
+        showToast('Could not save status change')
+      }
+    },
+    [fetchData, showToast]
+  )
+
+  const handleAcknowledge = useCallback(
+    async (id: number) => {
+      setUpdates((prev) =>
+        prev.map((u) => (u.id === id ? { ...u, acknowledged_at: new Date().toISOString(), lifecycle: 'past' } : u))
+      )
+      try {
+        const res = await fetch(`/api/updates/${id}/acknowledge`, { method: 'POST' })
+        if (!res.ok) throw new Error('Acknowledge failed')
+        fetchData()
+      } catch {
+        fetchData()
+        showToast('Could not acknowledge item')
+      }
+    },
+    [fetchData, showToast]
+  )
+
+  const handleDismiss = useCallback(
+    async (item: PulseUpdate) => {
+      setUpdates((prev) => prev.filter((u) => u.id !== item.id))
+      try {
+        const res = await fetch(`/api/updates/${item.id}`, { method: 'DELETE' })
+        if (!res.ok) throw new Error('Dismiss failed')
+        fetchData()
+        showToast(`Dismissed "${item.title}"`, async () => {
+          await fetch(`/api/updates/${item.id}/restore`, { method: 'POST' })
+          fetchData()
+        })
+      } catch {
+        fetchData()
+        showToast('Could not dismiss item')
+      }
+    },
+    [fetchData, showToast]
+  )
+
+  async function handleEditSave(id: number, fields: EditFieldsPayload) {
+    const res = await fetch(`/api/updates/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(fields),
+    })
+    if (!res.ok) {
+      showToast('Could not save edits')
+      return
+    }
+    showToast('Changes saved (protected from re-sync)')
+    await fetchData()
+  }
+
+  async function handleAcceptSuggestion(id: number) {
+    const res = await fetch(`/api/updates/${id}/accept-suggestion`, { method: 'POST' })
+    if (res.ok) {
+      showToast('Accepted update')
+      fetchData()
+    }
+  }
+
+  async function handleIgnoreSuggestion(id: number) {
+    const res = await fetch(`/api/updates/${id}/ignore-suggestion`, { method: 'POST' })
+    if (res.ok) fetchData()
+  }
+
+  async function handleKeepPinned(id: number) {
+    const res = await fetch(`/api/updates/${id}/keep-pinned`, { method: 'POST' })
+    if (res.ok) {
+      showToast('Kept pinned for another 30 days')
+      fetchData()
+    }
+  }
+
+  async function handleClearPast() {
+    const params = section !== 'all' ? `?section=${section}` : ''
+    const res = await fetch(`/api/updates/clear-past${params}`, { method: 'POST' })
+    if (!res.ok) return
+    const data = await res.json()
+    await fetchData()
+    if (data.count > 0 && Array.isArray(data.cleared_ids)) {
+      showToast(`Cleared ${data.count} past items`, async () => {
+        await fetch('/api/updates/restore-many', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: data.cleared_ids }),
+        })
+        fetchData()
+      })
+    }
+  }
+
+  async function handleSyncNow() {
+    setSyncing(true)
+    try {
+      const res = await fetch('/api/sync', { method: 'POST' })
+      const data = await res.json()
+      if (!res.ok) {
+        showToast(data.detail || 'Sync failed')
+        await fetchData()
+        return
+      }
+      showToast(
+        `Synced ${data.fetched} msgs → ${data.updates_saved} new, ${data.superseded_count || 0} updated`
+      )
+      await fetchData()
+    } catch {
+      showToast('Backend unreachable')
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  async function handleClearSample() {
+    const res = await fetch('/api/demo/clear', { method: 'DELETE' })
+    if (res.ok) {
+      showToast('Sample preview items cleared')
+      fetchData()
+    }
+  }
+
+  // Keyboard shortcuts: / search, j/k navigate, Enter/Space expand, x done/ack, e edit
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (document.activeElement as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+        if (e.key === 'Escape') (document.activeElement as HTMLElement).blur()
+        return
+      }
+
+      if (e.key === '/') {
+        e.preventDefault()
+        searchRef.current?.focus()
+        return
+      }
+      if (flatVisibleItems.length === 0) return
+
+      if (e.key === 'j') {
+        e.preventDefault()
+        setFocusedIndex((prev) => Math.min(flatVisibleItems.length - 1, prev + 1))
+      } else if (e.key === 'k') {
+        e.preventDefault()
+        setFocusedIndex((prev) => Math.max(0, prev - 1))
+      } else if (focusedIndex >= 0 && focusedIndex < flatVisibleItems.length) {
+        const target = flatVisibleItems[focusedIndex]
+        if (e.key === 'Enter' || e.key === ' ') {
+          const rowEl = document.querySelector(`[data-update-id="${target.id}"] button[aria-expanded]`) as HTMLButtonElement | null
+          if (rowEl) {
+            e.preventDefault()
+            rowEl.click()
+          }
+        } else if (e.key === 'x') {
+          e.preventDefault()
+          if (target.kind === 'info') {
+            handleAcknowledge(target.id)
+          } else {
+            handleStatusChange(target.id, target.status === 'done' ? 'active' : 'done')
+          }
+        } else if (e.key === 'e') {
+          e.preventDefault()
+          setEditTrigger((n) => n + 1)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [flatVisibleItems, focusedIndex, handleAcknowledge, handleStatusChange])
+
+  const currentMeta = SECTION_META.find((s) => s.key === section) || SECTION_META[0]
+  const timezone = statusInfo?.timezone || 'Asia/Kolkata'
+
+  const plannerPanel = (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between text-[13px] text-[#475569]">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span>College</span>
+          <span className="font-semibold text-[#111827] truncate">
+            {statusInfo?.group_title || "Batch '26 · Main"}
+          </span>
+        </div>
+        {!statusInfo?.has_real_data && (
+          <span className="rounded bg-[#E2E8F0] px-1.5 py-0.5 font-mono text-[12px] text-[#334155]">
+            Demo
+          </span>
+        )}
+      </div>
+
+      {/* Single Primary Section Nav (>=900px) */}
+      <nav aria-label="Dashboard sections" className="hidden min-[900px]:block space-y-1">
+        <div className="text-[12px] font-mono font-medium text-[#475569] px-1 mb-1.5">
+          Sections
+        </div>
+        {SECTION_META.map((item) => {
+          const Icon = item.icon
+          const active = section === item.key
+          const countVal = counts[item.key]
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setSection(item.key)}
+              aria-current={active ? 'page' : undefined}
+              className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-xl text-[13.5px] font-medium transition-[background-color,border-color,color] duration-150 focus-visible:outline-2 focus-visible:outline-[#111827] cursor-pointer ${
+                active
+                  ? 'bg-white border border-[#DCE5EE] border-l-[3px] border-l-[#111827] text-[#111827] shadow-[0_4px_14px_-6px_rgba(15,23,42,0.08)]'
+                  : 'border border-transparent text-[#334155] hover:bg-white/70 hover:text-[#111827]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <Icon className="w-4 h-4 shrink-0 text-[#475569]" aria-hidden="true" />
+                <span className="truncate">{item.label}</span>
+              </span>
+
+              <span className="flex items-center gap-1.5 shrink-0">
+                <span
+                  className={`min-w-[24px] h-[22px] px-1.5 rounded-md font-mono text-[12px] flex items-center justify-center ${
+                    active ? 'bg-[#E5EDF5] text-[#111827] font-semibold' : 'bg-[#E9EFF6] text-[#475569]'
+                  }`}
+                >
+                  <CountUp value={countVal} />
+                </span>
+                {active && <ChevronRight className="w-3.5 h-3.5 text-[#475569]" aria-hidden="true" />}
+              </span>
+            </button>
+          )
+        })}
+      </nav>
+
+      {/* Today Summary Card (or optional Analog Clock via Settings) */}
+      {showAnalogClock ? (
+        <AnalogClockCard
+          urgentCount={counts.urgent}
+          onShowUrgent={() => {
+            setSection('academic')
+            updateFilters({ urgentOnly: true })
+          }}
+        />
+      ) : (
+        <TodaySummaryCard
+          timezone={timezone}
+          overdueCount={counts.overdue}
+          dueTodayCount={counts.due_today}
+          urgentCount={counts.urgent}
+          onFilterOverdue={() => {
+            setSection('academic')
+            updateFilters({ scope: 'focused', selectedDate: null, urgentOnly: false })
+          }}
+          onFilterToday={() => {
+            const todayIso = new Intl.DateTimeFormat('en-CA', {
+              timeZone: timezone,
+              year: 'numeric',
+              month: '2-digit',
+              day: '2-digit',
+            }).format(new Date())
+            updateFilters({ selectedDate: todayIso })
+          }}
+          onFilterUrgent={() => {
+            updateFilters({ urgentOnly: true })
+          }}
+        />
+      )}
+
+      {/* Interactive Mini Calendar */}
+      <MiniCalendarCard
+        timezone={timezone}
+        selectedDate={filters.selectedDate}
+        dateMeta={counts.date_meta}
+        undatedCount={counts.undated}
+        onSelectDate={(iso) => updateFilters({ selectedDate: iso })}
+      />
+    </div>
+  )
+
+  return (
+    <div className="min-h-screen bg-[#E4EDF5] p-2 sm:p-4 lg:p-6 pb-20 min-[900px]:pb-6 flex items-stretch justify-center">
+      {/* Fluid max-width container */}
+      <div className="w-full max-w-7xl rounded-[22px] bg-[#F3F7FB] border border-[#D8E2EC] shadow-[0_24px_60px_-15px_rgba(15,23,42,0.08)] p-2.5 sm:p-4 flex flex-col min-[900px]:flex-row gap-4">
+        {/* Desktop Planner Sidebar (>=900px) */}
+        <aside className="hidden min-[900px]:flex w-[300px] shrink-0 flex-col px-1.5 py-1">
+          {plannerPanel}
+        </aside>
+
+        {/* Mobile (<900px) Collapsible Top Sheet */}
+        <div className="min-[900px]:hidden">
+          <button
+            type="button"
+            aria-expanded={mobilePlannerOpen}
+            onClick={() => setMobilePlannerOpen((v) => !v)}
+            className="w-full min-h-[44px] rounded-xl bg-white border border-[#DCE5EE] px-3.5 py-2 flex items-center justify-between text-[13.5px] font-medium text-[#111827] cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-[#475569]" />
+              <span>
+                {statusInfo?.group_title || "Batch '26"} · {counts.overdue} overdue · {counts.due_today} today
+              </span>
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-[#475569] transition-transform ${
+                mobilePlannerOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {mobilePlannerOpen && (
+            <div className="mt-2 rounded-2xl bg-[#F3F7FB] border border-[#DCE5EE] p-3">
+              {plannerPanel}
+            </div>
+          )}
+        </div>
+
+        {/* Main Workspace */}
+        <main className="flex-1 min-w-0 rounded-2xl bg-[#F8FAFC] border border-[#DCE5EE] p-3.5 sm:p-5 flex flex-col">
+          {/* Header Row with Status Line, Sync Now, and Settings Gear */}
+          <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E6EDF4]">
+            <div>
+              <h1 className="text-[20px] font-semibold tracking-tight text-[#111827]">
+                {currentMeta.label}
+              </h1>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-[#475569] mt-0.5">
+                <span>{currentMeta.subtitle}</span>
+                {statusInfo && (
+                  <span className="font-mono text-[12px] text-[#334155]">
+                    ·{' '}
+                    {statusInfo.last_synced_at
+                      ? `Synced ${formatRelativeAge(statusInfo.last_synced_at)}`
+                      : statusInfo.last_sync_status}
+                    {statusInfo.new_since_last_visit > 0 && ` · ${statusInfo.new_since_last_visit} new`}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={handleSyncNow}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-[#111827] px-3.5 py-2 text-[13px] font-medium text-white hover:bg-[#1E293B] active:scale-[0.97] disabled:opacity-60 transition-[background-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827] cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                {syncing ? 'Syncing…' : 'Sync now'}
+              </button>
+
+              <button
+                type="button"
+                aria-label="Open settings"
+                onClick={() => setSettingsOpen(true)}
+                className="w-10 h-10 rounded-xl bg-white border border-[#CBD5E1] text-[#334155] hover:text-[#111827] hover:bg-[#F1F5F9] active:scale-95 flex items-center justify-center transition-[background-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827] cursor-pointer"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+            </div>
+          </header>
+
+          {/* Inline Sync Error or Gemini Free-Tier Quota Warning */}
+          {statusInfo?.last_error && (
+            <div
+              role="alert"
+              className="mt-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-[13px] text-[#991B1B] flex items-center justify-between gap-2"
+            >
+              <span>Last sync failed: {statusInfo.last_error}</span>
+              <button
+                type="button"
+                onClick={handleSyncNow}
+                className="shrink-0 rounded-lg bg-white border border-[#FCA5A5] px-2.5 py-1 text-[12px] font-medium text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {statusInfo && statusInfo.gemini_quota_pct >= 80 && (
+            <div
+              role="status"
+              className="mt-3 rounded-xl bg-[#FFFBEB] border border-[#F59E0B]/60 px-3.5 py-2 text-[12.5px] font-medium text-[#B45309] flex items-center gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                Gemini free tier: {statusInfo.gemini_quota_pct}% used today ({statusInfo.requests_today}/
+                {statusInfo.gemini_daily_limit} requests)
+              </span>
+            </div>
+          )}
+
+          {fetchError && (
+            <div
+              role="alert"
+              className="mt-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-[13px] text-[#991B1B] flex items-center justify-between"
+            >
+              <span>{fetchError}</span>
+              <button
+                type="button"
+                onClick={fetchData}
+                className="rounded-lg bg-white border border-[#FCA5A5] px-2.5 py-1 text-[12px] font-medium cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {/* Filters & Search */}
+          <div className="mt-4">
+            <FilterBar
+              filters={filters}
+              availableSubjects={counts.subjects}
+              availableSenders={counts.senders}
+              searchRef={searchRef}
+              onChange={updateFilters}
+              onClearAll={clearAllFilters}
+            />
+          </div>
+
+          {/* Undo / Status Toast */}
+          <AnimatePresence>
+            {toast && (
+              <motion.div
+                role="status"
+                initial={reduced ? { opacity: 1 } : { opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+                className="mt-3 rounded-xl bg-[#1E293B] text-white px-3.5 py-2.5 text-[13px] flex items-center justify-between gap-3"
+              >
+                <span>{toast.message}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {toast.onUndo && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const fn = toast.onUndo
+                        setToast(null)
+                        if (fn) await fn()
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[12px] font-semibold text-[#111827] hover:bg-[#E2E8F0] cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Undo
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Close notification"
+                    onClick={() => setToast(null)}
+                    className="text-[#CBD5E1] hover:text-white px-1 cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Time-based Groups */}
+          <div className="mt-5 space-y-5 flex-1">
+            {loading ? (
+              <div className="space-y-2.5" aria-busy="true" aria-label="Loading updates">
+                {[1, 2, 3, 4].map((n) => (
+                  <div
+                    key={n}
+                    className="h-12 rounded-xl bg-white border border-[#E2E8F0] animate-pulse"
+                  />
+                ))}
+              </div>
+            ) : grouped.length === 0 ? (
+              <div className="rounded-2xl bg-white border border-dashed border-[#CBD5E1] p-8 text-center space-y-2">
+                <p className="text-[15px] font-semibold text-[#111827]">
+                  {hasAnyActiveFilter
+                    ? 'No updates match these filters'
+                    : filters.scope === 'focused'
+                      ? 'Nothing due this week'
+                      : 'No updates here yet'}
+                </p>
+                <p className="text-[13px] text-[#475569]">
+                  {hasAnyActiveFilter
+                    ? 'Try clearing filters or switching to Show all dates.'
+                    : 'Switch to Show all to see undated FYI notes or past items.'}
+                </p>
+                <div className="pt-1 flex justify-center gap-2">
+                  {hasAnyActiveFilter && (
+                    <button
+                      type="button"
+                      onClick={clearAllFilters}
+                      className="min-h-[36px] rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[12.5px] font-medium text-[#111827] hover:bg-[#F1F5F9] cursor-pointer"
+                    >
+                      Clear filters
+                    </button>
+                  )}
+                  {filters.scope === 'focused' && (
+                    <button
+                      type="button"
+                      onClick={() => updateFilters({ scope: 'all' })}
+                      className="min-h-[36px] rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[12.5px] font-medium text-[#111827] hover:bg-[#F1F5F9] cursor-pointer"
+                    >
+                      Show all updates
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              grouped.map((group) => {
+                const isOpen =
+                  group.key === 'overdue'
+                    ? true
+                    : collapsePrefs[group.key] !== undefined
+                      ? Boolean(collapsePrefs[group.key])
+                      : group.key === 'past'
+                        ? false
+                        : group.key === 'undated'
+                          ? group.items.length <= 5
+                          : true
+
+                const showAllInGroup = Boolean(expandedCaps[group.key]) || group.items.length <= GROUP_CAP
+                const visibleSlice = showAllInGroup ? group.items : group.items.slice(0, GROUP_CAP)
+                const remainingCount = group.items.length - visibleSlice.length
+
+                return (
+                  <section key={group.key} aria-label={group.label}>
+                    <div className="flex items-center justify-between mb-2">
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        onClick={() => toggleGroupOpen(group.key, isOpen)}
+                        className={`flex items-center gap-2 text-[13.5px] font-semibold cursor-pointer focus-visible:outline-2 focus-visible:outline-[#111827] rounded px-1 py-0.5 ${
+                          group.isAmber ? 'text-[#B45309]' : 'text-[#1E293B]'
+                        }`}
+                      >
+                        {group.key !== 'overdue' && (
+                          <ChevronDown
+                            className={`w-4 h-4 transition-transform duration-150 ${
+                              isOpen ? '' : '-rotate-90'
+                            }`}
+                            aria-hidden="true"
+                          />
+                        )}
+                        {group.isAmber && <AlertTriangle className="w-4 h-4" aria-hidden="true" />}
+                        <span>{group.label}</span>
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 font-mono text-[12px] ${
+                            group.isAmber
+                              ? 'bg-[#FFFBEB] border border-[#F59E0B]/50 text-[#B45309]'
+                              : 'bg-[#E6EDF5] text-[#334155]'
+                          }`}
+                        >
+                          {group.items.length}
+                        </span>
+                      </button>
+
+                      {group.key === 'past' && isOpen && (
+                        <button
+                          type="button"
+                          onClick={handleClearPast}
+                          className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[12px] font-medium text-[#475569] hover:text-[#991B1B] hover:border-[#FECACA] hover:bg-[#FEF2F2] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Clear past
+                        </button>
+                      )}
+                    </div>
+
+                    {isOpen && (
+                      <div className="space-y-2">
+                        {visibleSlice.map((item, idx) => (
+                          <AnimatedRow
+                            key={item.id}
+                            index={idx}
+                            animateOnMount={animateInitial}
+                          >
+                            <UpdateRow
+                              item={item}
+                              timezone={timezone}
+                              isFocused={
+                                focusedIndex >= 0 && flatVisibleItems[focusedIndex]?.id === item.id
+                              }
+                              forceEditTrigger={editTrigger}
+                              onStatusChange={handleStatusChange}
+                              onAcknowledge={handleAcknowledge}
+                              onKeepPinned={handleKeepPinned}
+                              onDismiss={handleDismiss}
+                              onEditSave={handleEditSave}
+                              onAcceptSuggestion={handleAcceptSuggestion}
+                              onIgnoreSuggestion={handleIgnoreSuggestion}
+                            />
+                          </AnimatedRow>
+                        ))}
+
+                        {remainingCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedCaps((c) => ({ ...c, [group.key]: true }))
+                            }
+                            className="w-full min-h-[38px] rounded-xl border border-dashed border-[#CBD5E1] bg-white/70 text-[12.5px] font-medium text-[#334155] hover:bg-white hover:text-[#111827] cursor-pointer"
+                          >
+                            Show {remainingCount} more
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                )
+              })
+            )}
+          </div>
+        </main>
+      </div>
+
+      {/* Mobile (<900px) Bottom Section Bar */}
+      <nav
+        aria-label="Mobile section navigation"
+        className="min-[900px]:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t border-[#DCE5EE] px-2 py-1.5 flex items-center justify-around shadow-[0_-4px_20px_rgba(15,23,42,0.06)]"
+      >
+        {SECTION_META.map((item) => {
+          const Icon = item.icon
+          const active = section === item.key
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setSection(item.key)}
+              className={`min-h-[44px] px-2.5 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium cursor-pointer ${
+                active ? 'bg-[#EEF2F6] text-[#111827] font-semibold' : 'text-[#475569]'
+              }`}
+            >
+              <Icon className="w-4 h-4" aria-hidden="true" />
+              <span>{item.shortLabel}</span>
+            </button>
+          )
+        })}
+      </nav>
+
+      <SettingsDrawer
+        open={settingsOpen}
+        statusInfo={statusInfo}
+        developerMode={developerMode}
+        showAnalogClock={showAnalogClock}
+        onToggleDeveloperMode={(next) => {
+          setDeveloperMode(next)
+          localStorage.setItem(DEV_MODE_KEY, JSON.stringify(next))
+        }}
+        onToggleAnalogClock={(next) => {
+          setShowAnalogClock(next)
+          localStorage.setItem(CLOCK_PREF_KEY, JSON.stringify(next))
+        }}
+        onClearSample={handleClearSample}
+        onClose={() => setSettingsOpen(false)}
+        onParsedSuccess={fetchData}
+      />
+    </div>
+  )
+}

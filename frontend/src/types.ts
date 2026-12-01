@@ -1,0 +1,121 @@
+export type SectionKey = 'academic' | 'events' | 'lost_found' | 'all'
+
+export type UpdateKind = 'deadline' | 'event' | 'info'
+
+export type UpdateStatus = 'active' | 'done' | 'pinned'
+
+export type LifecycleBucket =
+  | 'overdue'
+  | 'today'
+  | 'tomorrow'
+  | 'this_week'
+  | 'later'
+  | 'undated'
+  | 'past'
+
+export interface UpdateHistoryEntry {
+  changed_at: string
+  note: string
+  old_title?: string
+  old_due_date?: string | null
+  old_due_time?: string | null
+  new_due_date?: string | null
+  new_due_time?: string | null
+  source_msg_id?: number
+}
+
+export interface SuggestedChange {
+  title: string
+  summary: string
+  due_date: string | null
+  due_time: string | null
+  urgency: number
+  note: string
+  source_msg_id: number
+  detected_at: string
+}
+
+export interface PulseUpdate {
+  id: number
+  section: 'academic' | 'events' | 'lost_found'
+  kind: UpdateKind
+  subject: string | null
+  tag: string
+  title: string
+  summary: string
+  urgency: number
+  due_date: string | null
+  due_time: string | null
+  event_date: string | null
+  confidence: number
+  effective_urgency?: number
+  is_urgent?: boolean
+  archive_prompt?: boolean
+  lifecycle: LifecycleBucket
+  has_attachment: boolean
+  is_new?: boolean
+  sender_name: string
+  sender_role: string
+  primary_msg_id: number
+  source_msg_ids: number[]
+  attachment_name: string
+  original_excerpt: string
+  telegram_link: string
+  status: UpdateStatus
+  is_demo: boolean
+  edited_by_user: boolean
+  acknowledged_at: string | null
+  dismissed_at: string | null
+  first_seen_at: string | null
+  last_seen_at: string | null
+  history: UpdateHistoryEntry[]
+  suggested_change: SuggestedChange | null
+  msg_timestamp: string
+  created_at: string
+}
+
+export interface DateMetaEntry {
+  count: number
+  has_urgent: boolean
+}
+
+export interface SectionCounts {
+  academic: number
+  events: number
+  lost_found: number
+  all: number
+  done: number
+  past: number
+  urgent: number
+  overdue: number
+  due_today: number
+  undated: number
+  new_since_last_visit: number
+  active_section?: string
+  subjects: string[]
+  senders: string[]
+  event_dates: string[]
+  date_meta: Record<string, DateMetaEntry>
+}
+
+export interface StatusInfo {
+  ok: boolean
+  group_title: string
+  timezone: string
+  info_archive_days: number
+  telegram_configured: boolean
+  gemini_configured: boolean
+  gemini_model: string
+  gemini_daily_limit: number
+  gemini_quota_pct: number
+  batch_interval_minutes: number
+  batch_max_messages: number
+  last_synced_at: string
+  last_sync_at: string
+  last_error: string
+  last_sync_status: string
+  new_since_last_visit: number
+  has_real_data: boolean
+  requests_today: number
+  messages_today: number
+}
