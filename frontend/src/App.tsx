@@ -705,13 +705,13 @@ export default function App() {
   )
 
   return (
-    <div className="min-h-screen w-full overflow-x-hidden p-2 sm:p-4 lg:p-6 pb-20 min-[900px]:pb-6 block min-[900px]:flex min-[900px]:items-stretch min-[900px]:justify-center">
+    <div className="min-h-screen w-full overflow-x-hidden p-2 pb-20 min-[900px]:h-dvh min-[900px]:overflow-hidden min-[900px]:p-3 min-[900px]:flex min-[900px]:items-stretch">
       {/* Main Glass Shell */}
-      <div className="w-full max-w-7xl mx-auto min-w-0 overflow-hidden rounded-[24px] glass-shell p-2.5 sm:p-4 flex flex-col min-[900px]:flex-row gap-4">
+      <div className="w-full min-w-0 min-[900px]:h-full overflow-hidden rounded-[24px] glass-shell p-2.5 sm:p-3.5 flex flex-col min-[900px]:flex-row gap-3.5">
         {/* Slim 62px Utility Icon Rail (>=900px) — no duplicate section nav */}
         <aside
           aria-label="Workspace utilities"
-          className="hidden min-[900px]:flex flex-col items-center justify-between w-[62px] shrink-0 rounded-[20px] glass-card py-3 min-[900px]:sticky min-[900px]:top-6 min-[900px]:h-[calc(100vh-3rem)]"
+          className="hidden min-[900px]:flex flex-col items-center justify-between w-[62px] shrink-0 rounded-[20px] glass-card py-3 h-full"
         >
           <div className="flex flex-col items-center gap-2.5">
             <button
@@ -762,7 +762,7 @@ export default function App() {
 
         {/* Desktop Planner Sidebar (>=900px, hidden in Focus mode) */}
         {!focusMode && (
-          <aside className="hidden min-[900px]:flex w-[300px] shrink-0 flex-col px-1 py-1">
+          <aside className="hidden min-[900px]:flex w-[300px] shrink-0 flex-col px-1 py-0.5 h-full overflow-y-auto">
             {plannerPanel}
           </aside>
         )}
@@ -798,9 +798,9 @@ export default function App() {
         )}
 
         {/* Main Frosted Workspace */}
-        <main className="flex-1 w-full min-w-0 overflow-hidden rounded-[24px] glass-panel p-3.5 sm:p-6 flex flex-col">
+        <main className="flex-1 w-full min-w-0 min-[900px]:h-full min-[900px]:min-h-0 overflow-hidden rounded-[24px] glass-panel p-3.5 sm:p-5 lg:p-6 flex flex-col">
           {/* Header Row */}
-          <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E2E8F0]">
+          <header className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E2E8F0]">
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-[20px] font-semibold tracking-tight text-[#111827]">
@@ -894,7 +894,7 @@ export default function App() {
 
           {/* Filters & Quick Add */}
           {!focusMode && (
-            <div className="mt-4 space-y-3">
+            <div className="shrink-0 mt-4 space-y-3">
               <FilterBar
                 filters={filters}
                 availableSubjects={counts.subjects}
@@ -948,7 +948,7 @@ export default function App() {
           </AnimatePresence>
 
           {/* Time-based Groups */}
-          <div className="mt-5 space-y-5 flex-1">
+          <div className="mt-4 space-y-5 flex-1 min-[900px]:min-h-0 min-[900px]:overflow-y-auto min-[900px]:pr-1.5 min-[900px]:pb-14">
             {loading ? (
               <div className="space-y-2.5" aria-busy="true" aria-label="Loading updates">
                 {[1, 2, 3, 4].map((n) => (
@@ -1138,7 +1138,7 @@ export default function App() {
       </div>
 
       {/* Floating Bottom-Right Stacked Utility Buttons (Focus Mode + Command Palette) */}
-      <div className="fixed bottom-18 min-[900px]:bottom-6 right-4 sm:right-6 z-30 flex flex-col gap-2">
+      <div className="fixed bottom-18 min-[900px]:bottom-7 right-4 sm:right-6 min-[900px]:right-7 z-30 flex flex-col gap-2">
         <button
           type="button"
           title={focusMode ? 'Exit focus mode' : 'Focus mode (Overdue + Today only)'}
