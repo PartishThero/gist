@@ -16,7 +16,6 @@ export function AuthScreen({ authInfo, onAuthenticated }: AuthScreenProps) {
   const [displayName, setDisplayName] = useState('')
   const [password, setPassword] = useState('')
   const [importEnv, setImportEnv] = useState(Boolean(authInfo.env_import_available))
-  const [seedDemo, setSeedDemo] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -38,7 +37,6 @@ export function AuthScreen({ authInfo, onAuthenticated }: AuthScreenProps) {
       }
       if (mode === 'register') {
         payload.display_name = displayName.trim()
-        payload.seed_demo = seedDemo
       } else if (mode === 'claim') {
         payload.display_name = displayName.trim() || 'Admin'
         payload.import_env = importEnv
@@ -75,7 +73,7 @@ export function AuthScreen({ authInfo, onAuthenticated }: AuthScreenProps) {
               </div>
               <div>
                 <h1 className="text-[20px] font-semibold tracking-tight text-[#111827]">
-                  Campus Pulse
+                  Gist
                 </h1>
                 <p className="text-[12.5px] text-[#475569]">
                   Calm planner for your Telegram group chats
@@ -232,20 +230,6 @@ export function AuthScreen({ authInfo, onAuthenticated }: AuthScreenProps) {
                 <span>
                   Import existing server <code className="font-mono text-[11.5px]">.env</code>{' '}
                   Telegram session, group ID &amp; Gemini API key into this admin account
-                </span>
-              </label>
-            )}
-
-            {mode === 'register' && (
-              <label className="flex items-start gap-2.5 rounded-xl bg-white/80 border border-[#DCE5EE] px-3 py-2.5 text-[12.5px] text-[#334155] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={seedDemo}
-                  onChange={(e) => setSeedDemo(e.target.checked)}
-                  className="mt-0.5 w-4 h-4"
-                />
-                <span>
-                  Preload sample campus items (automatically replaced once your first group sync runs)
                 </span>
               </label>
             )}

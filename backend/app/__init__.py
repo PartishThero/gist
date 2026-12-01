@@ -1,1 +1,2 @@
-"""Campus Pulse backend package."""
+"""Gist backend package."""
+

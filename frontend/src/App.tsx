@@ -81,9 +81,8 @@ const SECTION_META: {
 ]
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.23, 1, 0.32, 1]
-const COLLAPSE_STORAGE_KEY = 'cp_group_collapse_v1'
-const DEV_MODE_KEY = 'cp_dev_mode_v1'
-const CLOCK_PREF_KEY = 'cp_show_clock_v1'
+const COLLAPSE_STORAGE_KEY = 'gist_group_collapse_v1'
+const CLOCK_PREF_KEY = 'gist_show_clock_v1'
 const GROUP_CAP = 5
 
 interface UndoToastState {
@@ -160,7 +159,6 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
   const [mobilePlannerOpen, setMobilePlannerOpen] = useState(false)
-  const [developerMode, setDeveloperMode] = useState<boolean>(() => loadJsonStorage(DEV_MODE_KEY, false))
   // Analog clock default ON matching reference
   const [showAnalogClock, setShowAnalogClock] = useState<boolean>(() => loadJsonStorage(CLOCK_PREF_KEY, true))
 
@@ -238,7 +236,7 @@ export default function App() {
         return
       }
       if (!uRes.ok || !cRes.ok || !sRes.ok) {
-        throw new Error('Could not reach Campus Pulse backend')
+        throw new Error('Could not reach Gist backend')
       }
       const [uData, cData, sData] = await Promise.all([uRes.json(), cRes.json(), sRes.json()])
       setUpdates(uData.items || [])
@@ -560,14 +558,6 @@ export default function App() {
     }
   }, [fetchData, showToast])
 
-  async function handleClearSample() {
-    const res = await fetch('/api/demo/clear', { method: 'DELETE' })
-    if (res.ok) {
-      showToast('Sample preview items cleared')
-      fetchData()
-    }
-  }
-
   async function handleLogout() {
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {})
     setUpdates([])
@@ -641,7 +631,7 @@ export default function App() {
     return (
       <div className="min-h-screen w-full flex items-center justify-center p-6">
         <div className="rounded-2xl glass-panel px-5 py-3 text-[13.5px] font-medium text-[#334155]">
-          Loading Campus Pulse…
+          Loading Gist…
         </div>
       </div>
     )
@@ -663,16 +653,12 @@ export default function App() {
     <div className="space-y-4">
       <div className="flex items-center justify-between text-[13px] text-[#475569]">
         <div className="flex items-center gap-1.5 min-w-0">
-          <span>College</span>
-          <span className="font-semibold text-[#111827] truncate">
-            {statusInfo?.group_title || "Batch '26 · Main"}
+          <span className="font-semibold text-[#111827]">Gist</span>
+          <span>·</span>
+          <span className="font-medium text-[#475569] truncate">
+            {statusInfo?.group_title || 'Workspace'}
           </span>
         </div>
-        {!statusInfo?.has_real_data && (
-          <span className="rounded-md bg-[#E2E8F0] px-1.5 py-0.5 font-mono text-[12px] text-[#334155]">
-            Demo
-          </span>
-        )}
       </div>
 
       {/* Single Section Nav inside Planner Column */}
@@ -1379,21 +1365,14 @@ export default function App() {
       <SettingsDrawer
         open={settingsOpen}
         statusInfo={statusInfo}
-        developerMode={developerMode}
         showAnalogClock={showAnalogClock}
-        onToggleDeveloperMode={(next) => {
-          setDeveloperMode(next)
-          localStorage.setItem(DEV_MODE_KEY, JSON.stringify(next))
-        }}
         onToggleAnalogClock={(next) => {
           setShowAnalogClock(next)
           localStorage.setItem(CLOCK_PREF_KEY, JSON.stringify(next))
         }}
         onOpenConnections={() => setConnectionsOpen(true)}
         onLogout={handleLogout}
-        onClearSample={handleClearSample}
         onClose={() => setSettingsOpen(false)}
-        onParsedSuccess={fetchData}
       />
     </div>
   )

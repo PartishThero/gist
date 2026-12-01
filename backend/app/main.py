@@ -1,11 +1,11 @@
-"""FastAPI backend for Campus Pulse multi-user BYOK Telegram College Dashboard."""
+"""FastAPI backend for Gist multi-user BYOK Telegram planner."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
-from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -17,8 +17,6 @@ from pydantic import BaseModel, Field
 
 from .config import PROJECT_ROOT, Settings, get_settings
 from .database import Database
-from .gemini_extractor import extract_updates_from_batch
-from .prefilter import RawMessage, is_noise_message
 from .security import (
     SecretBox,
     generate_session_token,
@@ -44,7 +42,6 @@ class RegisterPayload(BaseModel):
     password: str = Field(min_length=6, max_length=128)
     display_name: str = Field(default="", max_length=80)
     timezone: str = Field(default="Asia/Kolkata", max_length=64)
-    seed_demo: bool = True
 
 
 class ClaimAdminPayload(BaseModel):
@@ -115,18 +112,6 @@ class PersonalTodoPayload(BaseModel):
 
 class ReorderPayload(BaseModel):
     ordered_ids: list[int] = Field(min_length=1)
-
-
-class TestBatchMessage(BaseModel):
-    sender_name: str = "Class Member"
-    sender_role: str = ""
-    text: str
-    attachment_name: str | None = None
-
-
-class TestBatchPayload(BaseModel):
-    messages: list[TestBatchMessage] = Field(min_length=1, max_length=30)
-    save_to_db: bool = True
 
 
 def _public_user_profile(user: dict[str, Any]) -> dict[str, Any]:
@@ -217,7 +202,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             if task:
                 task.cancel()
 
-    app = FastAPI(title="Campus Pulse API", version="3.0.0", lifespan=lifespan)
+    app = FastAPI(title="Gist API", version="3.0.0", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -325,8 +310,6 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             display_name=payload.display_name,
             timezone_name=payload.timezone or settings.timezone,
         )
-        if payload.seed_demo:
-            db.seed_demo_data(tz_name=user["timezone"], user_id=int(user["id"]))
         token = generate_session_token()
         db.create_session(int(user["id"]), hash_token(token))
         _set_session_cookie(response, token, request)
@@ -792,86 +775,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             db.set_state("last_sync_error", str(exc), user_id=uid)
             raise HTTPException(status_code=500, detail=f"Sync failed: {exc}") from exc
 
-    @app.post("/api/test-batch")
-    def test_batch(payload: TestBatchPayload, user: dict = Depends(get_current_user)) -> dict:
-        uid = int(user["id"])
-        user_gemini_key = secret_box.decrypt(user.get("gemini_api_key_enc", ""))
-        if not user_gemini_key:
-            raise HTTPException(
-                status_code=400,
-                detail="Your Gemini API key is not saved yet. Add your free Google AI Studio key in Connections first.",
-            )
-
-        user_settings = replace(
-            settings,
-            gemini_api_key=user_gemini_key,
-            timezone=user.get("timezone") or settings.timezone,
-        )
-        now_iso = datetime.now(timezone.utc).isoformat()
-        base_id = int(datetime.now(timezone.utc).timestamp())
-        raw_msgs: list[RawMessage] = []
-        dropped = 0
-        for idx, m in enumerate(payload.messages):
-            rm = RawMessage(
-                msg_id=base_id + idx,
-                sender_name=m.sender_name.strip() or "Class Member",
-                sender_username="",
-                sender_role=m.sender_role.strip(),
-                text=m.text,
-                timestamp_iso=now_iso,
-                attachment_name=m.attachment_name.strip() if m.attachment_name else None,
-                attachment_type="application/pdf" if (m.attachment_name or "").lower().endswith(".pdf") else None,
-            )
-            if is_noise_message(rm):
-                dropped += 1
-            else:
-                raw_msgs.append(rm)
-
-        if not raw_msgs:
-            return {"ok": True, "dropped_noise": dropped, "extracted": [], "model_used": "prefilter-only"}
-
-        open_items = db.get_open_items_context(
-            batch_text=" ".join(m.text for m in raw_msgs),
-            tz_name=user_settings.timezone,
-            info_archive_days=user_settings.info_archive_days,
-            user_id=uid,
-        )
-        try:
-            extracted, model_used = extract_updates_from_batch(raw_msgs, user_settings, open_items=open_items)
-        except Exception as exc:
-            logger.exception("Test batch Gemini call failed")
-            raise HTTPException(status_code=502, detail=f"Gemini error: {exc}") from exc
-
-        db.record_api_usage(requests_inc=1, messages_inc=len(raw_msgs), user_id=uid)
-        if payload.save_to_db:
-            for item in extracted:
-                item["is_demo"] = 1
-                db.upsert_update(item, user_id=uid)
-
-        return {
-            "ok": True,
-            "dropped_noise": dropped,
-            "sent_to_gemini": len(raw_msgs),
-            "model_used": model_used,
-            "extracted": extracted,
-        }
-
-    @app.post("/api/demo/seed")
-    def seed_demo(user: dict = Depends(get_current_user)) -> dict:
-        uid = int(user["id"])
-        inserted = db.seed_demo_data(
-            tz_name=user.get("timezone") or settings.timezone,
-            user_id=uid,
-        )
-        return {"ok": True, "inserted": inserted}
-
-    @app.delete("/api/demo/clear")
-    def clear_demo(user: dict = Depends(get_current_user)) -> dict:
-        deleted = db.clear_demo(user_id=int(user["id"]))
-        return {"ok": True, "deleted": deleted}
-
     dist_dir = PROJECT_ROOT / "frontend" / "dist"
-    if dist_dir.exists():
+    if not os.getenv("VERCEL") and dist_dir.exists():
         assets_dir = dist_dir / "assets"
         if assets_dir.exists():
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")

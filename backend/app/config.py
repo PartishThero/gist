@@ -1,4 +1,4 @@
-"""Configuration loader for Campus Pulse backend."""
+"""Configuration loader for Gist backend."""
 
 from __future__ import annotations
 
@@ -75,10 +75,16 @@ def get_settings() -> Settings:
     api_id = int(api_id_raw) if api_id_raw.isdigit() else None
 
     db_raw = os.getenv("DATABASE_PATH", "").strip()
-    db_path = Path(db_raw) if db_raw else (PROJECT_ROOT / "data" / "campus_pulse.db")
-    if not db_path.is_absolute():
-        db_path = (PROJECT_ROOT / db_path).resolve()
+    if db_raw:
+        db_path = Path(db_raw)
+        if not db_path.is_absolute():
+            db_path = (PROJECT_ROOT / db_path).resolve()
+    elif os.getenv("VERCEL"):
+        db_path = Path("/tmp/gist.db")
+    else:
+        db_path = PROJECT_ROOT / "data" / "campus_pulse.db"
 
+    is_vercel = bool(os.getenv("VERCEL"))
     return Settings(
         telegram_api_id=api_id,
         telegram_api_hash=os.getenv("TELEGRAM_API_HASH", "").strip(),
@@ -90,13 +96,13 @@ def get_settings() -> Settings:
         batch_interval_minutes=max(1, int(os.getenv("BATCH_INTERVAL_MINUTES", "12"))),
         batch_max_messages=max(5, int(os.getenv("BATCH_MAX_MESSAGES", "30"))),
         backfill_limit=max(10, int(os.getenv("BACKFILL_LIMIT", "80"))),
-        enable_background_loop=os.getenv("ENABLE_BACKGROUND_LOOP", "false").lower() == "true",
+        enable_background_loop=False if is_vercel else (os.getenv("ENABLE_BACKGROUND_LOOP", "false").lower() == "true"),
         timezone=_safe_timezone(os.getenv("TIMEZONE", "Asia/Kolkata")),
         info_archive_days=max(1, int(os.getenv("INFO_ARCHIVE_DAYS", "7"))),
         gemini_daily_limit=max(10, int(os.getenv("GEMINI_DAILY_LIMIT", "250"))),
-        group_title=os.getenv("GROUP_TITLE", "Batch '26 · Main").strip() or "Batch '26 · Main",
+        group_title=os.getenv("GROUP_TITLE", "Workspace").strip() or "Workspace",
         database_path=db_path,
-        session_file_path=PROJECT_ROOT / "data" / "telegram_session",
+        session_file_path=Path("/tmp/telegram_session") if is_vercel else (PROJECT_ROOT / "data" / "telegram_session"),
         secret_sync_token=os.getenv("SECRET_SYNC_TOKEN", "").strip(),
         app_encryption_key=os.getenv("APP_ENCRYPTION_KEY", "").strip(),
         vip_senders=_parse_vip_senders(os.getenv("VIP_SENDERS", "")),
