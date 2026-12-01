@@ -8,6 +8,10 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.7
+      - key: APP_ENCRYPTION_KEY
+        generateValue: true
+      - key: ENABLE_BACKGROUND_LOOP
+        value: "true"
       - key: GEMINI_MODEL
         value: gemini-2.5-flash
       - key: GEMINI_FALLBACK_MODEL
