@@ -35,8 +35,52 @@ export interface SuggestedChange {
   detected_at: string
 }
 
+export interface AuthUser {
+  id: number
+  identifier: string
+  display_name: string
+  is_admin: boolean
+  timezone: string
+  telegram_connected: boolean
+  telegram_phone_hint: string
+  telegram_display_name: string
+  gemini_configured: boolean
+  gemini_key_hint: string
+}
+
+export interface AuthMeResponse {
+  authenticated: boolean
+  user?: AuthUser
+  has_unclaimed_admin?: boolean
+  env_import_available?: boolean
+  group_title?: string
+  update_count?: number
+}
+
+export interface MonitoredGroup {
+  id: number
+  user_id: number
+  chat_id: string
+  title: string
+  last_msg_id: number
+  enabled: boolean
+  last_synced_at: string
+  item_count: number
+}
+
+export interface TelegramDialogItem {
+  chat_id: string
+  title: string
+  username: string
+  kind: 'group' | 'channel'
+  unread_count: number
+  is_monitored: boolean
+}
+
 export interface PulseUpdate {
   id: number
+  group_id?: number | null
+  group_title?: string
   section: 'academic' | 'events' | 'lost_found'
   kind: UpdateKind
   subject: string | null
@@ -103,16 +147,22 @@ export interface SectionCounts {
 
 export interface StatusInfo {
   ok: boolean
+  user?: AuthUser
   group_title: string
   timezone: string
   info_archive_days: number
   telegram_configured: boolean
+  telegram_phone_hint?: string
+  telegram_display_name?: string
   gemini_configured: boolean
+  gemini_key_hint?: string
   gemini_model: string
   gemini_daily_limit: number
   gemini_quota_pct: number
   batch_interval_minutes: number
   batch_max_messages: number
+  monitored_groups?: MonitoredGroup[]
+  monitored_groups_count?: number
   last_synced_at: string
   last_sync_at: string
   last_error: string

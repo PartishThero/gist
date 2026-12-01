@@ -138,6 +138,26 @@ describe('Undo after dismiss in App', () => {
       const url = String(input)
       const method = init?.method || 'GET'
 
+      if (url === '/api/auth/me') {
+        return new Response(
+          JSON.stringify({
+            authenticated: true,
+            user: {
+              id: 1,
+              identifier: 'pri',
+              display_name: 'Pri',
+              is_admin: true,
+              timezone: 'Asia/Kolkata',
+              telegram_connected: true,
+              telegram_phone_hint: '+919••••210',
+              telegram_display_name: 'Pri',
+              gemini_configured: true,
+              gemini_key_hint: 'AIza••••xyz',
+            },
+          }),
+          { status: 200 }
+        )
+      }
       if (url.startsWith('/api/updates/77') && method === 'DELETE') {
         items = []
         return new Response(JSON.stringify({ ok: true, dismissed_id: 77 }), { status: 200 })
@@ -185,6 +205,10 @@ describe('Undo after dismiss in App', () => {
             gemini_quota_pct: 4,
             batch_interval_minutes: 12,
             batch_max_messages: 30,
+            monitored_groups: [
+              { id: 1, user_id: 1, chat_id: '-1001', title: 'FOD Batch 2026', last_msg_id: 10, enabled: true, last_synced_at: '', item_count: 1 },
+            ],
+            monitored_groups_count: 1,
             last_synced_at: '2026-12-01T11:00:00Z',
             last_sync_at: '2026-12-01T11:00:00Z',
             last_error: '',
@@ -370,5 +394,68 @@ describe('Part A quick-add local date/time parser', () => {
       due_date: '2026-12-01',
       due_time: '16:00',
     })
+  })
+})
+
+describe('Multi-user auth gate & multi-group UI', () => {
+  it('shows AuthScreen with Claim workspace banner when unauthenticated with legacy admin', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/auth/me') {
+        return new Response(
+          JSON.stringify({
+            authenticated: false,
+            has_unclaimed_admin: true,
+            group_title: 'FOD Batch 2026',
+            update_count: 33,
+            env_import_available: true,
+          }),
+          { status: 200 }
+        )
+      }
+      return new Response(JSON.stringify({}), { status: 401 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<App />)
+    expect(await screen.findByText(/Existing workspace ready/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Claim workspace & continue/i })).toBeInTheDocument()
+    vi.unstubAllGlobals()
+  })
+
+  it('shows source group badge on UpdateRow when multiple groups enabled and syncs groupId URL param', () => {
+    const item = makeSampleUpdate({ id: 501, group_id: 2, group_title: 'Robotics Club' })
+    render(
+      <UpdateRow
+        item={item}
+        timezone="Asia/Kolkata"
+        showGroupBadge
+        onStatusChange={() => {}}
+        onAcknowledge={() => {}}
+        onKeepPinned={() => {}}
+        onDismiss={() => {}}
+        onEditSave={async () => {}}
+        onAcceptSuggestion={() => {}}
+        onIgnoreSuggestion={() => {}}
+      />
+    )
+    expect(screen.getByText('Robotics Club')).toBeInTheDocument()
+
+    const qs = serializeUrlState({
+      section: 'all',
+      filters: {
+        q: '',
+        kind: 'all',
+        subjects: [],
+        urgentOnly: false,
+        hasAttachment: false,
+        sender: '',
+        selectedDate: null,
+        groupId: 2,
+        scope: 'focused',
+      },
+    })
+    expect(qs).toContain('group=2')
+    expect(parseUrlState(qs).filters.groupId).toBe(2)
   })
 })

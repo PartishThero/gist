@@ -1,13 +1,22 @@
-"""Stateless & scheduled Telethon syncer + smart batcher with overlap & supersede."""
+"""Stateless & scheduled multi-user, multi-group Telethon syncer & BYOK auth helpers."""
 
 from __future__ import annotations
 
 import json
 import logging
-from datetime import timezone
+from dataclasses import replace
+from datetime import datetime, timezone
 from typing import Any
 
 from telethon import TelegramClient
+from telethon.errors import (
+    FloodWaitError,
+    PasswordHashInvalidError,
+    PhoneCodeExpiredError,
+    PhoneCodeInvalidError,
+    PhoneNumberInvalidError,
+    SessionPasswordNeededError,
+)
 from telethon.sessions import StringSession
 from telethon.tl.types import MessageService
 
@@ -15,6 +24,7 @@ from .config import Settings
 from .database import Database
 from .gemini_extractor import extract_updates_from_batch
 from .prefilter import RawMessage, is_noise_message
+from .security import SecretBox
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +79,7 @@ def _resolve_sender_info(sender: Any, vip_map: dict[str, str]) -> tuple[str, str
 
 def _build_client(settings: Settings) -> TelegramClient:
     if not settings.telegram_api_id or not settings.telegram_api_hash:
-        raise RuntimeError("TELEGRAM_API_ID and TELEGRAM_API_HASH must be set.")
+        raise RuntimeError("Telegram API ID and API Hash must be configured.")
     if settings.telegram_session_string:
         session: Any = StringSession(settings.telegram_session_string)
     else:
@@ -78,8 +88,7 @@ def _build_client(settings: Settings) -> TelegramClient:
     return TelegramClient(session, settings.telegram_api_id, settings.telegram_api_hash)
 
 
-def _load_overlap_tail(db: Database) -> list[RawMessage]:
-    raw_json = db.get_state("last_batch_tail", "")
+def _parse_overlap_tail(raw_json: str) -> list[RawMessage]:
     if not raw_json:
         return []
     try:
@@ -104,7 +113,7 @@ def _load_overlap_tail(db: Database) -> list[RawMessage]:
         return []
 
 
-def _save_overlap_tail(db: Database, messages: list[RawMessage]) -> None:
+def _serialize_overlap_tail(messages: list[RawMessage]) -> str:
     tail = [
         {
             "msg_id": m.msg_id,
@@ -120,7 +129,7 @@ def _save_overlap_tail(db: Database, messages: list[RawMessage]) -> None:
         }
         for m in messages[-5:]
     ]
-    db.set_state("last_batch_tail", json.dumps(tail))
+    return json.dumps(tail)
 
 
 def _as_context_copy(msgs: list[RawMessage]) -> list[RawMessage]:
@@ -143,11 +152,131 @@ def _as_context_copy(msgs: list[RawMessage]) -> list[RawMessage]:
     ]
 
 
+# ------------------------------------------------------------------
+# Browser-Based BYOK Telegram Auth & Dialog Discovery
+# ------------------------------------------------------------------
+
+
+async def start_telegram_login(api_id: int, api_hash: str, phone: str) -> tuple[str, str]:
+    """Initiate a Telethon SMS/Telegram code request cleanly and return (phone_code_hash, temp_session)."""
+    client = TelegramClient(StringSession(), api_id, api_hash)
+    await client.connect()
+    try:
+        sent = await client.send_code_request(phone.strip())
+        temp_session = client.session.save()
+        return sent.phone_code_hash, temp_session
+    except PhoneNumberInvalidError as exc:
+        raise RuntimeError("Invalid phone number. Include country code, e.g. +919876543210.") from exc
+    except FloodWaitError as exc:
+        raise RuntimeError(f"Telegram rate limit hit. Try again in {exc.seconds} seconds.") from exc
+    finally:
+        await client.disconnect()
+
+
+async def verify_telegram_login(
+    api_id: int,
+    api_hash: str,
+    phone: str,
+    phone_code_hash: str,
+    temp_session: str,
+    code: str = "",
+    password: str = "",
+    step: str = "awaiting_code",
+) -> dict[str, Any]:
+    """Complete Telethon code verification or 2FA password verification cleanly."""
+    client = TelegramClient(StringSession(temp_session), api_id, api_hash)
+    await client.connect()
+    try:
+        if step == "awaiting_password":
+            if not password:
+                raise RuntimeError("Two-step verification password is required.")
+            await client.sign_in(password=password)
+        else:
+            cleaned_code = code.strip().replace(" ", "").replace("-", "")
+            if not cleaned_code:
+                raise RuntimeError("Verification code is required.")
+            try:
+                await client.sign_in(
+                    phone=phone.strip(),
+                    code=cleaned_code,
+                    phone_code_hash=phone_code_hash,
+                )
+            except SessionPasswordNeededError:
+                updated_temp = client.session.save()
+                return {
+                    "status": "password_required",
+                    "temp_session": updated_temp,
+                }
+
+        me = await client.get_me()
+        display_name = " ".join(
+            p for p in [getattr(me, "first_name", "") or "", getattr(me, "last_name", "") or ""] if p
+        ).strip() or (f"@{getattr(me, 'username', '')}" if getattr(me, "username", "") else "Telegram User")
+        session_str = client.session.save()
+        return {
+            "status": "connected",
+            "session_string": session_str,
+            "display_name": display_name,
+        }
+    except PhoneCodeInvalidError as exc:
+        raise RuntimeError("Incorrect Telegram verification code.") from exc
+    except PhoneCodeExpiredError as exc:
+        raise RuntimeError("Verification code expired. Start Telegram connect again.") from exc
+    except PasswordHashInvalidError as exc:
+        raise RuntimeError("Incorrect 2FA cloud password.") from exc
+    except FloodWaitError as exc:
+        raise RuntimeError(f"Telegram rate limit hit. Wait {exc.seconds} seconds.") from exc
+    finally:
+        await client.disconnect()
+
+
+async def list_telegram_dialogs(
+    api_id: int,
+    api_hash: str,
+    session_string: str,
+    limit: int = 120,
+) -> list[dict[str, Any]]:
+    """Fetch groups, supergroups, and announcement channels accessible to the user's Telegram session."""
+    client = TelegramClient(StringSession(session_string), api_id, api_hash)
+    await client.connect()
+    try:
+        if not await client.is_user_authorized():
+            raise RuntimeError("Telegram session is no longer authorized. Please reconnect Telegram.")
+
+        dialogs_out: list[dict[str, Any]] = []
+        async for dialog in client.iter_dialogs(limit=limit):
+            if not (dialog.is_group or dialog.is_channel):
+                continue
+            entity = dialog.entity
+            title = (dialog.name or getattr(entity, "title", "") or str(dialog.id)).strip()
+            username = getattr(entity, "username", "") or ""
+            dialogs_out.append(
+                {
+                    "chat_id": str(dialog.id),
+                    "title": title,
+                    "username": username,
+                    "kind": "group" if dialog.is_group else "channel",
+                    "unread_count": int(dialog.unread_count or 0),
+                }
+            )
+        return dialogs_out
+    finally:
+        await client.disconnect()
+
+
+# ------------------------------------------------------------------
+# Pipeline & Sync Execution
+# ------------------------------------------------------------------
+
+
 def process_raw_messages_pipeline(
     raw_messages: list[RawMessage],
     db: Database,
     settings: Settings,
     overlap_prefix: list[RawMessage] | None = None,
+    user_id: int = 1,
+    group_id: int | None = None,
+    group_title: str = "",
 ) -> dict[str, Any]:
     """Run chunked Gemini extraction with overlap context and supersede persistence."""
     updates_saved = 0
@@ -167,6 +296,8 @@ def process_raw_messages_pipeline(
             batch_text=batch_text,
             tz_name=settings.timezone,
             info_archive_days=settings.info_archive_days,
+            user_id=user_id,
+            group_id=group_id,
         )
         extracted, model_used = extract_updates_from_batch(
             chunk_with_context,
@@ -175,7 +306,7 @@ def process_raw_messages_pipeline(
         )
         gemini_calls += 1
         messages_sent_to_gemini += len(chunk)
-        db.record_api_usage(requests_inc=1, messages_inc=len(chunk))
+        db.record_api_usage(requests_inc=1, messages_inc=len(chunk), user_id=user_id)
 
         for item in extracted:
             target_id = item.get("updates_item_id")
@@ -185,11 +316,12 @@ def process_raw_messages_pipeline(
                     patch=item,
                     source_msg_id=int(item["primary_msg_id"]),
                     change_note=item.get("change_note", ""),
+                    user_id=user_id,
                 )
                 if res is not None:
                     superseded_count += 1
                     continue
-            if db.upsert_update(item) > 0:
+            if db.upsert_update(item, user_id=user_id, group_id=group_id, group_title=group_title) > 0:
                 updates_saved += 1
 
         prev_tail = _as_context_copy(chunk[-5:])
@@ -203,102 +335,197 @@ def process_raw_messages_pipeline(
     }
 
 
+async def _sync_single_group(
+    client: TelegramClient,
+    db: Database,
+    group: dict[str, Any],
+    settings: Settings,
+    user_id: int,
+) -> dict[str, Any]:
+    chat_ref = group["chat_id"]
+    if chat_ref == "legacy_primary":
+        if settings.telegram_group_id:
+            chat_ref = settings.telegram_group_id
+        else:
+            raise RuntimeError("Please re-select your group chat under Connections -> Monitored groups.")
+
+    entity = await client.get_entity(_resolve_target_entity(chat_ref))
+    resolved_title = getattr(entity, "title", None) or group["title"]
+
+    last_msg_id = int(group.get("last_msg_id") or 0)
+    kwargs: dict[str, Any] = {"limit": settings.backfill_limit}
+    if last_msg_id > 0:
+        kwargs = {"min_id": last_msg_id, "limit": 200}
+
+    fetched = await client.get_messages(entity, **kwargs)
+    fetched = sorted(fetched, key=lambda m: m.id)
+    synced_iso = datetime.now(timezone.utc).isoformat()
+
+    if not fetched:
+        db.update_group_cursor(
+            group_id=group["id"],
+            user_id=user_id,
+            last_msg_id=last_msg_id,
+            tail_json=group.get("last_batch_tail", "[]"),
+            synced_at=synced_iso,
+            resolved_title=resolved_title,
+        )
+        return {
+            "fetched": 0,
+            "filtered": 0,
+            "dropped_noise": 0,
+            "gemini_calls": 0,
+            "messages_sent_to_gemini": 0,
+            "updates_saved": 0,
+            "superseded_count": 0,
+        }
+
+    highest_id = max(m.id for m in fetched)
+    raw_messages: list[RawMessage] = []
+
+    for msg in fetched:
+        is_srv = isinstance(msg, MessageService)
+        att_name, att_type = _extract_attachment_info(msg)
+        if att_type == "sticker":
+            continue
+
+        sender = await msg.get_sender()
+        sender_name, sender_username, sender_role = _resolve_sender_info(sender, settings.vip_senders)
+        raw_msg = RawMessage(
+            msg_id=msg.id,
+            sender_name=sender_name,
+            sender_username=sender_username,
+            sender_role=sender_role,
+            text=msg.message or "",
+            timestamp_iso=msg.date.astimezone(timezone.utc).isoformat() if msg.date else "",
+            reply_to_msg_id=msg.reply_to.reply_to_msg_id if msg.reply_to else None,
+            attachment_name=att_name,
+            attachment_type=att_type,
+            reaction_count=_count_reactions(msg),
+            is_service=is_srv,
+        )
+        if not is_noise_message(raw_msg):
+            raw_messages.append(raw_msg)
+
+    dropped_noise = len(fetched) - len(raw_messages)
+    overlap_prefix = _parse_overlap_tail(group.get("last_batch_tail", ""))
+    group_settings = replace(settings, telegram_group_id=chat_ref)
+
+    pipeline_res = process_raw_messages_pipeline(
+        raw_messages=raw_messages,
+        db=db,
+        settings=group_settings,
+        overlap_prefix=overlap_prefix,
+        user_id=user_id,
+        group_id=group["id"],
+        group_title=resolved_title,
+    )
+
+    new_tail_json = _serialize_overlap_tail(raw_messages) if raw_messages else group.get("last_batch_tail", "[]")
+    db.update_group_cursor(
+        group_id=group["id"],
+        user_id=user_id,
+        last_msg_id=highest_id,
+        tail_json=new_tail_json,
+        synced_at=synced_iso,
+        resolved_title=resolved_title,
+    )
+
+    return {
+        "fetched": len(fetched),
+        "filtered": len(raw_messages),
+        "dropped_noise": dropped_noise,
+        **pipeline_res,
+    }
+
+
+async def sync_user_groups(
+    db: Database,
+    secret_box: SecretBox,
+    user: dict[str, Any],
+    base_settings: Settings,
+) -> dict[str, Any]:
+    """Sync all enabled Telegram groups belonging to a user using their BYOK credentials."""
+    user_id = int(user["id"])
+    api_id = user.get("telegram_api_id")
+    api_hash = secret_box.decrypt(user.get("telegram_api_hash_enc", ""))
+    session_str = secret_box.decrypt(user.get("telegram_session_string_enc", ""))
+    gemini_key = secret_box.decrypt(user.get("gemini_api_key_enc", ""))
+
+    if not api_id or not api_hash or not session_str:
+        raise RuntimeError("Telegram is not connected yet. Open Connections to link your Telegram account.")
+    if not gemini_key:
+        raise RuntimeError("Gemini API key is missing. Add your free Google AI Studio key in Connections.")
+
+    groups = db.list_monitored_groups(user_id=user_id, enabled_only=True)
+    if not groups:
+        raise RuntimeError("No Telegram group chats selected yet. Open Connections to choose groups to monitor.")
+
+    user_settings = replace(
+        base_settings,
+        telegram_api_id=int(api_id),
+        telegram_api_hash=api_hash,
+        telegram_session_string=session_str,
+        gemini_api_key=gemini_key,
+        timezone=user.get("timezone") or base_settings.timezone,
+        info_archive_days=int(user.get("info_archive_days") or base_settings.info_archive_days),
+    )
+
+    client = TelegramClient(StringSession(session_str), int(api_id), api_hash)
+    await client.connect()
+    try:
+        if not await client.is_user_authorized():
+            raise RuntimeError("Telegram session expired or logged out. Reconnect your Telegram account in Connections.")
+
+        totals = {
+            "groups_synced": 0,
+            "fetched": 0,
+            "filtered": 0,
+            "dropped_noise": 0,
+            "gemini_calls": 0,
+            "messages_sent_to_gemini": 0,
+            "updates_saved": 0,
+            "superseded_count": 0,
+            "model_used": "",
+        }
+        for grp in groups:
+            res = await _sync_single_group(client, db, grp, user_settings, user_id)
+            totals["groups_synced"] += 1
+            for k in ["fetched", "filtered", "dropped_noise", "gemini_calls", "messages_sent_to_gemini", "updates_saved", "superseded_count"]:
+                totals[k] += int(res.get(k, 0))
+            if res.get("model_used"):
+                totals["model_used"] = res["model_used"]
+
+        logger.info(
+            "User %d multi-group sync complete: groups=%d fetched=%d saved=%d superseded=%d",
+            user_id,
+            totals["groups_synced"],
+            totals["fetched"],
+            totals["updates_saved"],
+            totals["superseded_count"],
+        )
+        return totals
+    finally:
+        await client.disconnect()
+
+
 async def sync_once(db: Database, settings: Settings) -> dict[str, Any]:
-    """Fetch new messages from the configured Telegram group, batch into Gemini, and store updates."""
+    """Single-tenant compatibility helper (wraps legacy settings sync)."""
     if not settings.telegram_configured:
-        raise RuntimeError("Telegram is not configured in .env (TELEGRAM_API_ID, TELEGRAM_API_HASH, TELEGRAM_GROUP_ID).")
+        raise RuntimeError("Telegram is not configured in .env.")
     if not settings.gemini_configured:
         raise RuntimeError("GEMINI_API_KEY is not configured in .env.")
 
-    last_msg_id_raw = db.get_state("last_msg_id", "0")
-    last_msg_id = int(last_msg_id_raw) if last_msg_id_raw.isdigit() else 0
+    groups = db.list_monitored_groups(user_id=1, enabled_only=True)
+    if not groups:
+        grp = db.add_manual_group(1, settings.telegram_group_id, settings.group_title)
+        groups = [grp]
 
     client = _build_client(settings)
     await client.connect()
     try:
         if not await client.is_user_authorized():
-            raise RuntimeError(
-                "Telegram session is not authorized yet. Run `python -m backend.scripts.auth_telegram` once first."
-            )
-
-        entity = await client.get_entity(_resolve_target_entity(settings.telegram_group_id))
-        kwargs: dict[str, Any] = {"limit": settings.backfill_limit}
-        if last_msg_id > 0:
-            kwargs = {"min_id": last_msg_id, "limit": 200}
-
-        fetched = await client.get_messages(entity, **kwargs)
-        fetched = sorted(fetched, key=lambda m: m.id)
-
-        if not fetched:
-            logger.info("Sync complete: 0 new messages fetched.")
-            return {
-                "fetched": 0,
-                "filtered": 0,
-                "dropped_noise": 0,
-                "gemini_calls": 0,
-                "messages_sent_to_gemini": 0,
-                "updates_saved": 0,
-                "superseded_count": 0,
-                "last_msg_id": last_msg_id,
-            }
-
-        highest_id = max(m.id for m in fetched)
-        raw_messages: list[RawMessage] = []
-
-        for msg in fetched:
-            is_srv = isinstance(msg, MessageService)
-            att_name, att_type = _extract_attachment_info(msg)
-            if att_type == "sticker":
-                continue
-
-            sender = await msg.get_sender()
-            sender_name, sender_username, sender_role = _resolve_sender_info(sender, settings.vip_senders)
-            raw_msg = RawMessage(
-                msg_id=msg.id,
-                sender_name=sender_name,
-                sender_username=sender_username,
-                sender_role=sender_role,
-                text=msg.message or "",
-                timestamp_iso=msg.date.astimezone(timezone.utc).isoformat() if msg.date else "",
-                reply_to_msg_id=msg.reply_to.reply_to_msg_id if msg.reply_to else None,
-                attachment_name=att_name,
-                attachment_type=att_type,
-                reaction_count=_count_reactions(msg),
-                is_service=is_srv,
-            )
-            if not is_noise_message(raw_msg):
-                raw_messages.append(raw_msg)
-
-        dropped_noise = len(fetched) - len(raw_messages)
-        overlap_prefix = _load_overlap_tail(db)
-
-        pipeline_res = process_raw_messages_pipeline(
-            raw_messages=raw_messages,
-            db=db,
-            settings=settings,
-            overlap_prefix=overlap_prefix,
-        )
-
-        if raw_messages:
-            _save_overlap_tail(db, raw_messages)
-
-        db.set_state("last_msg_id", str(highest_id))
-        logger.info(
-            "Sync stats: fetched=%d kept=%d dropped_noise=%d gemini_calls=%d sent_to_gemini=%d saved=%d superseded=%d",
-            len(fetched),
-            len(raw_messages),
-            dropped_noise,
-            pipeline_res["gemini_calls"],
-            pipeline_res["messages_sent_to_gemini"],
-            pipeline_res["updates_saved"],
-            pipeline_res["superseded_count"],
-        )
-        return {
-            "fetched": len(fetched),
-            "filtered": len(raw_messages),
-            "dropped_noise": dropped_noise,
-            **pipeline_res,
-            "last_msg_id": highest_id,
-        }
+            raise RuntimeError("Telegram session is not authorized yet.")
+        return await _sync_single_group(client, db, groups[0], settings, user_id=1)
     finally:
         await client.disconnect()

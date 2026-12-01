@@ -15,6 +15,8 @@ export function parseUrlState(searchStr: string): UrlAppState {
   const rawKind = (params.get('kind') || 'all') as UpdateKind | 'all'
   const rawScope = params.get('scope') === 'all' ? 'all' : 'focused'
   const subjects = params.getAll('subject').filter(Boolean)
+  const rawGroup = params.get('group')
+  const groupId = rawGroup && /^\d+$/.test(rawGroup) ? Number(rawGroup) : null
 
   return {
     section: VALID_SECTIONS.has(rawSection) ? rawSection : 'academic',
@@ -26,6 +28,7 @@ export function parseUrlState(searchStr: string): UrlAppState {
       hasAttachment: params.get('att') === '1',
       sender: params.get('sender') || '',
       selectedDate: params.get('date') || null,
+      groupId,
       scope: rawScope,
     },
   }
@@ -40,6 +43,9 @@ export function serializeUrlState(state: UrlAppState): string {
   if (state.filters.hasAttachment) params.set('att', '1')
   if (state.filters.sender) params.set('sender', state.filters.sender)
   if (state.filters.selectedDate) params.set('date', state.filters.selectedDate)
+  if (state.filters.groupId !== null && state.filters.groupId !== undefined) {
+    params.set('group', String(state.filters.groupId))
+  }
   if (state.filters.q.trim()) params.set('q', state.filters.q.trim())
   if (state.filters.scope === 'all') params.set('scope', 'all')
 

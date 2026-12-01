@@ -1,6 +1,6 @@
 import { ChevronDown, Paperclip, Search, X } from 'lucide-react'
 import { useState } from 'react'
-import type { UpdateKind } from '../types'
+import type { MonitoredGroup, UpdateKind } from '../types'
 
 export interface FilterState {
   q: string
@@ -10,6 +10,7 @@ export interface FilterState {
   hasAttachment: boolean
   sender: string
   selectedDate: string | null
+  groupId?: number | null
   scope: 'focused' | 'all'
 }
 
@@ -17,6 +18,7 @@ interface FilterBarProps {
   filters: FilterState
   availableSubjects: string[]
   availableSenders: string[]
+  availableGroups?: MonitoredGroup[]
   searchRef: React.RefObject<HTMLInputElement | null>
   onChange: (next: Partial<FilterState>) => void
   onClearAll: () => void
@@ -40,11 +42,15 @@ export function FilterBar({
   filters,
   availableSubjects,
   availableSenders,
+  availableGroups = [],
   searchRef,
   onChange,
   onClearAll,
 }: FilterBarProps) {
   const [subjectMenuOpen, setSubjectMenuOpen] = useState(false)
+
+  const enabledGroups = availableGroups.filter((g) => g.enabled)
+  const selectedGroupObj = enabledGroups.find((g) => g.id === filters.groupId) || null
 
   const hasActiveFilters =
     Boolean(filters.q.trim()) ||
@@ -53,7 +59,8 @@ export function FilterBar({
     filters.urgentOnly ||
     filters.hasAttachment ||
     Boolean(filters.sender) ||
-    Boolean(filters.selectedDate)
+    Boolean(filters.selectedDate) ||
+    Boolean(filters.groupId)
 
   function toggleSubject(subj: string) {
     const exists = filters.subjects.includes(subj)
@@ -213,6 +220,28 @@ export function FilterBar({
           Has attachment
         </button>
 
+        {enabledGroups.length > 1 && (
+          <select
+            aria-label="Filter by Telegram group"
+            value={filters.groupId ? String(filters.groupId) : ''}
+            onChange={(e) =>
+              onChange({ groupId: e.target.value ? Number(e.target.value) : null })
+            }
+            className={`min-h-[40px] max-w-[200px] truncate rounded-xl border px-2.5 py-1.5 text-[12.5px] font-medium focus:outline-none focus:border-[#111827] ${
+              filters.groupId
+                ? 'bg-[#DCE6F2] border-[#64748B] text-[#111827] font-semibold'
+                : 'bg-white border-[#DCE5EE] text-[#334155]'
+            }`}
+          >
+            <option value="">All groups ({enabledGroups.length})</option>
+            {enabledGroups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.title}
+              </option>
+            ))}
+          </select>
+        )}
+
         {availableSenders.length > 0 && (
           <select
             aria-label="Filter by sender"
@@ -281,6 +310,16 @@ export function FilterBar({
               className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#CBD5E1] px-2.5 py-1 text-[12px] font-medium text-[#334155] cursor-pointer"
             >
               Has attachment
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+          {selectedGroupObj && (
+            <button
+              type="button"
+              onClick={() => onChange({ groupId: null })}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#DCE6F2] border border-[#64748B] px-2.5 py-1 text-[12px] font-medium text-[#111827] cursor-pointer"
+            >
+              Group: {selectedGroupObj.title}
               <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           )}

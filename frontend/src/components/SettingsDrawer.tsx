@@ -1,4 +1,4 @@
-import { Clock, FlaskConical, Loader2, Send, Trash2, X } from 'lucide-react'
+import { Clock, FlaskConical, Link2, Loader2, LogOut, Send, Trash2, X } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useState } from 'react'
 import type { StatusInfo } from '../types'
@@ -10,6 +10,8 @@ interface SettingsDrawerProps {
   showAnalogClock: boolean
   onToggleDeveloperMode: (next: boolean) => void
   onToggleAnalogClock: (next: boolean) => void
+  onOpenConnections: () => void
+  onLogout: () => void
   onClearSample: () => void
   onClose: () => void
   onParsedSuccess: () => void
@@ -28,6 +30,8 @@ export function SettingsDrawer({
   showAnalogClock,
   onToggleDeveloperMode,
   onToggleAnalogClock,
+  onOpenConnections,
+  onLogout,
   onClearSample,
   onClose,
   onParsedSuccess,
@@ -130,8 +134,45 @@ export function SettingsDrawer({
               </button>
             </div>
 
+            {/* Account & BYOK Connections */}
+            <div className="mt-4 rounded-xl border border-[#DCE5EE] bg-[#FAFBFD] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-[#111827] truncate">
+                    {statusInfo?.user?.display_name || 'Your Workspace'}
+                  </div>
+                  <div className="text-[11.5px] font-mono text-[#475569] truncate">
+                    {statusInfo?.user?.identifier || ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose()
+                    onLogout()
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[12px] font-medium text-[#334155] hover:bg-[#F1F5F9] cursor-pointer shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Sign out
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onClose()
+                  onOpenConnections()
+                }}
+                className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#111827] px-3 py-2 text-[12.5px] font-medium text-white hover:bg-[#1E293B] cursor-pointer"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                Manage Telegram, Gemini Key &amp; Groups ({statusInfo?.monitored_groups_count ?? 0})
+              </button>
+            </div>
+
             {/* General Display Toggles */}
-            <div className="mt-4 space-y-2.5">
+            <div className="mt-3 space-y-2.5">
               <label className="flex items-center justify-between rounded-xl border border-[#DCE5EE] bg-[#FAFBFD] px-3.5 py-3 cursor-pointer">
                 <span className="flex items-center gap-2.5">
                   <Clock className="w-4 h-4 text-[#475569]" />

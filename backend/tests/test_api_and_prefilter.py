@@ -256,6 +256,16 @@ def test_v1_database_migration_creates_backup_and_preserves_rows(tmp_path: Path)
     assert len(backups) == 1
 
     client = TestClient(app)
+    assert client.get("/api/updates").status_code == 401
+    auth_info = client.get("/api/auth/me").json()
+    assert auth_info["has_unclaimed_admin"] is True
+
+    claim_res = client.post(
+        "/api/auth/claim-admin",
+        json={"identifier": "admin@college.edu", "password": "secret123", "display_name": "Pri", "import_env": False},
+    )
+    assert claim_res.status_code == 200
+
     res = client.get("/api/updates").json()
     assert res["total"] == 1
     item = res["items"][0]
@@ -380,20 +390,26 @@ def test_round2_calendar_dots_match_active_section_rows(tmp_path: Path):
     ist = ZoneInfo("Asia/Kolkata")
     now_utc = datetime(2026, 12, 1, 10, 0, tzinfo=ist).astimezone(timezone.utc)
 
+    client = TestClient(app)
+    reg = client.post(
+        "/api/auth/register",
+        json={"identifier": "caluser", "password": "secret123", "seed_demo": False},
+    )
+    assert reg.status_code == 200
+    uid = reg.json()["user"]["id"]
     db.upsert_update({
         "section": "academic", "kind": "deadline", "subject": "Jury",
         "title": "Academic Jury", "summary": "Jury", "urgency": 5,
         "due_date": "2026-12-03", "sender_name": "CR", "primary_msg_id": 11,
         "msg_timestamp": now_utc.isoformat(),
-    })
+    }, user_id=uid)
     db.upsert_update({
         "section": "events", "kind": "event", "subject": "Events",
         "title": "Sports League", "summary": "Sports", "urgency": 3,
         "due_date": "2026-12-08", "sender_name": "Club", "primary_msg_id": 12,
         "msg_timestamp": now_utc.isoformat(),
-    })
+    }, user_id=uid)
 
-    client = TestClient(app)
     for sec in ["academic", "events", "lost_found", "all"]:
         cnt = client.get("/api/counts", params={"section": sec}).json()
         for d in cnt["date_meta"].keys():
@@ -410,26 +426,32 @@ def test_part_b_freshest_overdue_first_and_bulk_dismiss_undo(tmp_path: Path):
     ist = ZoneInfo("Asia/Kolkata")
     now_utc = datetime(2026, 12, 1, 10, 0, tzinfo=ist).astimezone(timezone.utc)
 
+    client = TestClient(app)
+    uid = client.post(
+        "/api/auth/register",
+        json={"identifier": "partb", "password": "secret123", "seed_demo": False},
+    ).json()["user"]["id"]
+
     db.upsert_update({
         "section": "academic", "kind": "deadline", "subject": "Old",
         "title": "Very old overdue", "summary": "Old", "urgency": 5,
         "due_date": "2026-11-10", "sender_name": "Prof", "primary_msg_id": 601,
         "msg_timestamp": now_utc.isoformat(),
-    })
+    }, user_id=uid)
     db.upsert_update({
         "section": "academic", "kind": "deadline", "subject": "Mid",
         "title": "Mid overdue", "summary": "Mid", "urgency": 4,
         "due_date": "2026-11-28", "sender_name": "CR", "primary_msg_id": 602,
         "msg_timestamp": now_utc.isoformat(),
-    })
+    }, user_id=uid)
     db.upsert_update({
         "section": "academic", "kind": "deadline", "subject": "Fresh",
         "title": "Freshest overdue", "summary": "Fresh", "urgency": 5,
         "due_date": "2026-11-30", "sender_name": "CR", "primary_msg_id": 603,
         "msg_timestamp": now_utc.isoformat(),
-    })
+    }, user_id=uid)
 
-    items = db.list_updates(tz_name="Asia/Kolkata", now_utc=now_utc)
+    items = db.list_updates(tz_name="Asia/Kolkata", now_utc=now_utc, user_id=uid)
     assert [it["title"] for it in items] == [
         "Freshest overdue",
         "Mid overdue",
@@ -437,7 +459,6 @@ def test_part_b_freshest_overdue_first_and_bulk_dismiss_undo(tmp_path: Path):
     ]
 
     # Bulk dismiss 14d+ overdue via API + Undo via restore-many
-    client = TestClient(app)
     res = client.post("/api/updates/dismiss-old-overdue", params={"section": "academic", "days": 14}).json()
     assert res["count"] == 1
     assert len(res["cleared_ids"]) == 1
@@ -454,6 +475,10 @@ def test_part_b_personal_todo_and_manual_reorder(tmp_path: Path):
     db_path = tmp_path / "partb_personal.db"
     app = create_app(Settings(database_path=db_path, group_title="Personal Test"))
     client = TestClient(app)
+    client.post(
+        "/api/auth/register",
+        json={"identifier": "personaluser", "password": "secret123", "seed_demo": False},
+    )
 
     r1 = client.post("/api/updates/personal", json={"title": "Print Jury boards", "due_date": "2026-12-03", "due_time": "18:00"}).json()
     r2 = client.post("/api/updates/personal", json={"title": "Buy foam board", "due_date": "2026-12-03", "due_time": "17:00"}).json()
@@ -466,3 +491,76 @@ def test_part_b_personal_todo_and_manual_reorder(tmp_path: Path):
     items = client.get("/api/updates", params={"section": "academic"}).json()["items"]
     personal_titles = [it["title"] for it in items if it.get("is_personal")]
     assert personal_titles == ["Print Jury boards", "Buy foam board"]
+
+
+def test_multi_user_isolation_and_multi_group_byok(tmp_path: Path):
+    db_path = tmp_path / "multiuser.db"
+    app = create_app(Settings(database_path=db_path, app_encryption_key="test-secret-passphrase"))
+    db = Database(db_path)
+
+    alice_client = TestClient(app)
+    bob_client = TestClient(app)
+
+    alice_reg = alice_client.post(
+        "/api/auth/register",
+        json={"identifier": "alice", "password": "alice-pass-1", "display_name": "Alice", "seed_demo": False},
+    )
+    bob_reg = bob_client.post(
+        "/api/auth/register",
+        json={"identifier": "bob", "password": "bob-pass-1", "display_name": "Bob", "seed_demo": False},
+    )
+    assert alice_reg.status_code == 200 and bob_reg.status_code == 200
+    alice_id = alice_reg.json()["user"]["id"]
+    bob_id = bob_reg.json()["user"]["id"]
+
+    # BYOK Gemini key stays encrypted and masked in API responses
+    g_res = alice_client.put("/api/connections/gemini", json={"api_key": "AIzaSyTestSecretKey9876"})
+    assert g_res.status_code == 200
+    assert g_res.json()["gemini_key_hint"] == "AIza••••876"
+    status_alice = alice_client.get("/api/status").json()
+    assert status_alice["gemini_configured"] is True
+    assert "AIzaSyTestSecretKey9876" not in str(status_alice)
+    assert bob_client.get("/api/status").json()["gemini_configured"] is False
+
+    # Alice monitors 2 separate groups; both can use primary_msg_id=10 without collision
+    saved_groups = alice_client.put(
+        "/api/groups",
+        json={
+            "groups": [
+                {"chat_id": "-100111", "title": "Studio A", "enabled": True},
+                {"chat_id": "-100222", "title": "Robotics Club", "enabled": True},
+            ]
+        },
+    ).json()["groups"]
+    assert len(saved_groups) == 2
+    g1_id, g2_id = saved_groups[0]["id"], saved_groups[1]["id"]
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    db.upsert_update({
+        "section": "academic", "kind": "deadline", "subject": "Studio",
+        "title": "Studio A Board Crit", "summary": "Studio", "urgency": 4,
+        "due_date": "2026-12-03", "sender_name": "CR", "primary_msg_id": 10,
+        "msg_timestamp": now_iso,
+    }, user_id=alice_id, group_id=g1_id, group_title="Studio A")
+    db.upsert_update({
+        "section": "events", "kind": "event", "subject": "Robotics",
+        "title": "Robotics Meetup", "summary": "Bot", "urgency": 3,
+        "due_date": "2026-12-04", "sender_name": "Lead", "primary_msg_id": 10,
+        "msg_timestamp": now_iso,
+    }, user_id=alice_id, group_id=g2_id, group_title="Robotics Club")
+
+    bob_todo = bob_client.post(
+        "/api/updates/personal",
+        json={"title": "Bob private task", "due_date": "2026-12-03"},
+    ).json()["item"]
+
+    # Unified feed + group filter
+    all_alice = alice_client.get("/api/updates").json()["items"]
+    assert {it["title"] for it in all_alice} == {"Studio A Board Crit", "Robotics Meetup"}
+    only_g2 = alice_client.get("/api/updates", params={"group_id": g2_id}).json()["items"]
+    assert [it["title"] for it in only_g2] == ["Robotics Meetup"]
+
+    # Strict cross-user isolation: Alice cannot see or mutate Bob's task
+    assert alice_client.patch(f"/api/updates/{bob_todo['id']}", json={"status": "done"}).status_code == 404
+    assert alice_client.delete(f"/api/updates/{bob_todo['id']}").status_code == 404
+    assert len(bob_client.get("/api/updates").json()["items"]) == 1

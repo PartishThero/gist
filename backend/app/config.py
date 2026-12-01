@@ -57,6 +57,7 @@ class Settings:
     database_path: Path = PROJECT_ROOT / "data" / "campus_pulse.db"
     session_file_path: Path = PROJECT_ROOT / "data" / "telegram_session"
     secret_sync_token: str = ""
+    app_encryption_key: str = ""
     vip_senders: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -97,5 +98,6 @@ def get_settings() -> Settings:
         database_path=db_path,
         session_file_path=PROJECT_ROOT / "data" / "telegram_session",
         secret_sync_token=os.getenv("SECRET_SYNC_TOKEN", "").strip(),
+        app_encryption_key=os.getenv("APP_ENCRYPTION_KEY", "").strip(),
         vip_senders=_parse_vip_senders(os.getenv("VIP_SENDERS", "")),
     )

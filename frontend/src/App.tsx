@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   Layers,
+  Link2,
   Maximize2,
   Minimize2,
   PackageSearch,
@@ -21,7 +22,9 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnalogClockCard } from './components/AnalogClockCard'
 import { AnimatedRow, CountUp } from './components/AnimatedPrimitives'
+import { AuthScreen } from './components/AuthScreen'
 import { CommandPalette } from './components/CommandPalette'
+import { ConnectionsModal } from './components/ConnectionsModal'
 import { FilterBar, type FilterState } from './components/FilterBar'
 import { MiniCalendarCard } from './components/MiniCalendarCard'
 import { QuickAddInput } from './components/QuickAddInput'
@@ -29,6 +32,7 @@ import { SettingsDrawer } from './components/SettingsDrawer'
 import { TodaySummaryCard } from './components/TodaySummaryCard'
 import { UpdateRow, type EditFieldsPayload } from './components/UpdateRow'
 import type {
+  AuthMeResponse,
   LifecycleBucket,
   PulseUpdate,
   SectionCounts,
@@ -119,6 +123,9 @@ export default function App() {
   const searchRef = useRef<HTMLInputElement>(null)
   const initialUrl = useMemo(() => parseUrlState(window.location.search), [])
 
+  const [authLoading, setAuthLoading] = useState(true)
+  const [authInfo, setAuthInfo] = useState<AuthMeResponse>({ authenticated: false })
+
   const [section, setSection] = useState<SectionKey>(initialUrl.section)
   const [filters, setFilters] = useState<FilterState>(initialUrl.filters)
 
@@ -149,6 +156,7 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null)
 
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [connectionsOpen, setConnectionsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
   const [mobilePlannerOpen, setMobilePlannerOpen] = useState(false)
@@ -184,7 +192,25 @@ export default function App() {
     }
   }, [section, filters])
 
+  const checkAuth = useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/me')
+      if (!res.ok) throw new Error('Auth check failed')
+      const data: AuthMeResponse = await res.json()
+      setAuthInfo(data)
+    } catch {
+      setAuthInfo({ authenticated: false })
+    } finally {
+      setAuthLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    checkAuth()
+  }, [checkAuth])
+
   const fetchData = useCallback(async () => {
+    if (!authInfo.authenticated) return
     setFetchError(null)
     try {
       const params = new URLSearchParams()
@@ -196,13 +222,21 @@ export default function App() {
       if (filters.urgentOnly) params.set('urgency_min', '4')
       if (filters.hasAttachment) params.set('has_attachment', 'true')
       if (filters.sender) params.set('sender', filters.sender)
+      if (filters.groupId) params.set('group_id', String(filters.groupId))
       params.set('include_past', 'true')
+
+      const countsParams = new URLSearchParams({ section })
+      if (filters.groupId) countsParams.set('group_id', String(filters.groupId))
 
       const [uRes, cRes, sRes] = await Promise.all([
         fetch(`/api/updates?${params.toString()}`),
-        fetch(`/api/counts?section=${encodeURIComponent(section)}`),
+        fetch(`/api/counts?${countsParams.toString()}`),
         fetch('/api/status'),
       ])
+      if (uRes.status === 401 || cRes.status === 401 || sRes.status === 401) {
+        setAuthInfo((prev) => ({ ...prev, authenticated: false, user: undefined }))
+        return
+      }
       if (!uRes.ok || !cRes.ok || !sRes.ok) {
         throw new Error('Could not reach Campus Pulse backend')
       }
@@ -219,18 +253,21 @@ export default function App() {
         window.setTimeout(() => setAnimateInitial(false), 450)
       }
     }
-  }, [section, filters])
+  }, [authInfo.authenticated, section, filters])
 
   useEffect(() => {
-    fetchData()
-  }, [fetchData])
+    if (authInfo.authenticated) {
+      fetchData()
+    }
+  }, [authInfo.authenticated, fetchData])
 
   useEffect(() => {
+    if (!authInfo.authenticated) return
     const t = window.setTimeout(() => {
       fetch('/api/seen', { method: 'POST' }).catch(() => {})
     }, 3000)
     return () => window.clearTimeout(t)
-  }, [])
+  }, [authInfo.authenticated])
 
   useEffect(() => {
     const onFocus = () => fetchData()
@@ -260,6 +297,7 @@ export default function App() {
       hasAttachment: false,
       sender: '',
       selectedDate: null,
+      groupId: null,
       scope: 'focused',
     })
   }
@@ -278,7 +316,8 @@ export default function App() {
     filters.urgentOnly ||
     filters.hasAttachment ||
     Boolean(filters.sender) ||
-    Boolean(filters.selectedDate)
+    Boolean(filters.selectedDate) ||
+    Boolean(filters.groupId)
 
   const grouped = useMemo(() => {
     const base = groupUpdatesByLifecycle(updates, {
@@ -460,8 +499,11 @@ export default function App() {
   }
 
   async function handleClearPast() {
-    const params = section !== 'all' ? `?section=${section}` : ''
-    const res = await fetch(`/api/updates/clear-past${params}`, { method: 'POST' })
+    const q = new URLSearchParams()
+    if (section !== 'all') q.set('section', section)
+    if (filters.groupId) q.set('group_id', String(filters.groupId))
+    const qs = q.toString()
+    const res = await fetch(`/api/updates/clear-past${qs ? `?${qs}` : ''}`, { method: 'POST' })
     if (!res.ok) return
     const data = await res.json()
     await fetchData()
@@ -478,8 +520,10 @@ export default function App() {
   }
 
   async function handleDismissOldOverdue() {
-    const params = section !== 'all' ? `?section=${section}&days=14` : '?days=14'
-    const res = await fetch(`/api/updates/dismiss-old-overdue${params}`, { method: 'POST' })
+    const q = new URLSearchParams({ days: '14' })
+    if (section !== 'all') q.set('section', section)
+    if (filters.groupId) q.set('group_id', String(filters.groupId))
+    const res = await fetch(`/api/updates/dismiss-old-overdue?${q.toString()}`, { method: 'POST' })
     if (!res.ok) return
     const data = await res.json()
     await fetchData()
@@ -522,6 +566,14 @@ export default function App() {
       showToast('Sample preview items cleared')
       fetchData()
     }
+  }
+
+  async function handleLogout() {
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {})
+    setUpdates([])
+    setStatusInfo(null)
+    setAuthInfo({ authenticated: false })
+    await checkAuth()
   }
 
   // Keyboard shortcuts: Cmd/Ctrl+K palette, / search, j/k navigate, Enter/Space expand, x done/ack, e edit
@@ -579,6 +631,33 @@ export default function App() {
 
   const currentMeta = SECTION_META.find((s) => s.key === section) || SECTION_META[0]
   const timezone = statusInfo?.timezone || 'Asia/Kolkata'
+  const enabledGroupsCount = (statusInfo?.monitored_groups || []).filter((g) => g.enabled).length
+  const showGroupBadges = enabledGroupsCount > 1
+  const needsSetup =
+    statusInfo !== null &&
+    (!statusInfo.telegram_configured || !statusInfo.gemini_configured || enabledGroupsCount === 0)
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen w-full flex items-center justify-center p-6">
+        <div className="rounded-2xl glass-panel px-5 py-3 text-[13.5px] font-medium text-[#334155]">
+          Loading Campus Pulse…
+        </div>
+      </div>
+    )
+  }
+
+  if (!authInfo.authenticated) {
+    return (
+      <AuthScreen
+        authInfo={authInfo}
+        onAuthenticated={(user) => {
+          setLoading(true)
+          setAuthInfo({ authenticated: true, user })
+        }}
+      />
+    )
+  }
 
   const plannerPanel = (
     <div className="space-y-4">
@@ -747,6 +826,23 @@ export default function App() {
             >
               <Search className="w-[18px] h-[18px]" />
             </button>
+
+            <button
+              type="button"
+              title="Connections & Group chats"
+              aria-label="Manage Telegram & Gemini connections"
+              onClick={() => setConnectionsOpen(true)}
+              className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer ${
+                needsSetup
+                  ? 'bg-[#FEF3C7] text-[#B45309]'
+                  : 'text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827]'
+              }`}
+            >
+              <Link2 className="w-[18px] h-[18px]" />
+              {needsSetup && (
+                <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#D97706]" />
+              )}
+            </button>
           </div>
 
           <button
@@ -828,6 +924,25 @@ export default function App() {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
+                onClick={() => setConnectionsOpen(true)}
+                className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-[12.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer ${
+                  needsSetup
+                    ? 'bg-[#FFFBEB] border-[#F59E0B]/70 text-[#B45309] hover:bg-[#FEF3C7]'
+                    : 'bg-white/90 border-[#CBD5E1] text-[#334155] hover:text-[#111827] hover:bg-white'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {needsSetup
+                    ? 'Connect setup'
+                    : enabledGroupsCount === 1
+                      ? '1 group'
+                      : `${enabledGroupsCount} groups`}
+                </span>
+              </button>
+
+              <button
+                type="button"
                 disabled={syncing}
                 onClick={handleSyncNow}
                 className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-[#111827] px-3.5 py-2 text-[13px] font-medium text-white hover:bg-[#1E293B] active:scale-[0.97] disabled:opacity-60 transition-[background-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
@@ -892,6 +1007,22 @@ export default function App() {
             </div>
           )}
 
+          {needsSetup && !focusMode && (
+            <div className="shrink-0 mt-3 rounded-xl bg-[#F0F7FF] border border-[#BFDBFE] px-3.5 py-2.5 text-[12.5px] text-[#1E3A8A] flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <strong>Finish setup:</strong> add your Gemini API key, connect your Telegram account,
+                and pick group chats to sync live updates.
+              </span>
+              <button
+                type="button"
+                onClick={() => setConnectionsOpen(true)}
+                className="shrink-0 rounded-lg bg-[#111827] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#1E293B] cursor-pointer"
+              >
+                Open Connections
+              </button>
+            </div>
+          )}
+
           {/* Filters & Quick Add */}
           {!focusMode && (
             <div className="shrink-0 mt-4 space-y-3">
@@ -899,6 +1030,7 @@ export default function App() {
                 filters={filters}
                 availableSubjects={counts.subjects}
                 availableSenders={counts.senders}
+                availableGroups={statusInfo?.monitored_groups || []}
                 searchRef={searchRef}
                 onChange={updateFilters}
                 onClearAll={clearAllFilters}
@@ -1085,6 +1217,7 @@ export default function App() {
                               item={item}
                               timezone={timezone}
                               availableSubjects={counts.subjects}
+                              showGroupBadge={showGroupBadges}
                               isFocused={
                                 focusedIndex >= 0 && flatVisibleItems[focusedIndex]?.id === item.id
                               }
@@ -1199,6 +1332,16 @@ export default function App() {
         </button>
         <button
           type="button"
+          onClick={() => setConnectionsOpen(true)}
+          className={`min-h-[44px] px-3 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium cursor-pointer ${
+            needsSetup ? 'text-[#B45309]' : 'text-[#475569]'
+          }`}
+        >
+          <Link2 className="w-4 h-4" aria-hidden="true" />
+          <span>Connect</span>
+        </button>
+        <button
+          type="button"
           onClick={() => setSettingsOpen(true)}
           className="min-h-[44px] px-3 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium text-[#475569] cursor-pointer"
         >
@@ -1206,6 +1349,14 @@ export default function App() {
           <span>Settings</span>
         </button>
       </nav>
+
+      <ConnectionsModal
+        open={connectionsOpen}
+        statusInfo={statusInfo}
+        onClose={() => setConnectionsOpen(false)}
+        onUpdated={fetchData}
+        onSyncNow={handleSyncNow}
+      />
 
       <CommandPalette
         open={paletteOpen}
@@ -1238,6 +1389,8 @@ export default function App() {
           setShowAnalogClock(next)
           localStorage.setItem(CLOCK_PREF_KEY, JSON.stringify(next))
         }}
+        onOpenConnections={() => setConnectionsOpen(true)}
+        onLogout={handleLogout}
         onClearSample={handleClearSample}
         onClose={() => setSettingsOpen(false)}
         onParsedSuccess={fetchData}

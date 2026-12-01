@@ -1,4 +1,4 @@
-"""SQLite persistence, safe migration, lifecycle computation, urgency calibration, and supersede logic."""
+"""SQLite persistence, safe migration, multi-user isolation, lifecycle & urgency logic."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import logging
 import re
 import shutil
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -16,8 +17,70 @@ from zoneinfo import ZoneInfo
 logger = logging.getLogger(__name__)
 
 SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    identifier TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL DEFAULT '',
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    needs_claim INTEGER NOT NULL DEFAULT 0,
+    timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+    info_archive_days INTEGER NOT NULL DEFAULT 7,
+    gemini_daily_limit INTEGER NOT NULL DEFAULT 250,
+    telegram_api_id INTEGER,
+    telegram_api_hash_enc TEXT NOT NULL DEFAULT '',
+    telegram_session_string_enc TEXT NOT NULL DEFAULT '',
+    telegram_phone_hint TEXT NOT NULL DEFAULT '',
+    telegram_display_name TEXT NOT NULL DEFAULT '',
+    gemini_api_key_enc TEXT NOT NULL DEFAULT '',
+    gemini_key_hint TEXT NOT NULL DEFAULT '',
+    group_title TEXT NOT NULL DEFAULT 'Workspace',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS telegram_login_flows (
+    flow_id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    phone TEXT NOT NULL,
+    api_id INTEGER NOT NULL,
+    api_hash_enc TEXT NOT NULL,
+    phone_code_hash TEXT NOT NULL,
+    temp_session_enc TEXT NOT NULL,
+    step TEXT NOT NULL DEFAULT 'awaiting_code',
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS monitored_groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    chat_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    last_msg_id INTEGER NOT NULL DEFAULT 0,
+    last_batch_tail TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_synced_at TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE(user_id, chat_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_monitored_groups_user ON monitored_groups(user_id);
+
 CREATE TABLE IF NOT EXISTS updates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 1,
+    group_id INTEGER,
+    group_title TEXT NOT NULL DEFAULT '',
     section TEXT NOT NULL CHECK(section IN ('academic', 'events', 'lost_found')),
     tag TEXT NOT NULL DEFAULT 'INFO',
     kind TEXT NOT NULL DEFAULT 'info' CHECK(kind IN ('deadline', 'event', 'info')),
@@ -32,7 +95,7 @@ CREATE TABLE IF NOT EXISTS updates (
     supersedes_id INTEGER,
     sender_name TEXT NOT NULL,
     sender_role TEXT DEFAULT '',
-    primary_msg_id INTEGER NOT NULL UNIQUE,
+    primary_msg_id INTEGER NOT NULL,
     source_msg_ids TEXT NOT NULL DEFAULT '[]',
     attachment_name TEXT DEFAULT '',
     original_excerpt TEXT NOT NULL DEFAULT '',
@@ -53,11 +116,29 @@ CREATE TABLE IF NOT EXISTS updates (
     created_at TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_updates_section ON updates(section);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_updates_user_group_msg
+    ON updates(user_id, COALESCE(group_id, 0), primary_msg_id);
+CREATE INDEX IF NOT EXISTS idx_updates_user_section ON updates(user_id, section);
+CREATE INDEX IF NOT EXISTS idx_updates_user_group ON updates(user_id, group_id);
 CREATE INDEX IF NOT EXISTS idx_updates_status ON updates(status);
 CREATE INDEX IF NOT EXISTS idx_updates_due_date ON updates(due_date);
 CREATE INDEX IF NOT EXISTS idx_updates_dismissed ON updates(dismissed_at);
 CREATE INDEX IF NOT EXISTS idx_updates_msg_ts ON updates(msg_timestamp DESC);
+
+CREATE TABLE IF NOT EXISTS user_state (
+    user_id INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY(user_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS user_api_usage (
+    user_id INTEGER NOT NULL,
+    date_utc TEXT NOT NULL,
+    requests_count INTEGER NOT NULL DEFAULT 0,
+    messages_processed INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(user_id, date_utc)
+);
 
 CREATE TABLE IF NOT EXISTS sync_state (
     key TEXT PRIMARY KEY,
@@ -88,6 +169,9 @@ MIGRATION_COLUMNS: list[tuple[str, str]] = [
     ("suggested_change", "TEXT"),
     ("is_personal", "INTEGER NOT NULL DEFAULT 0"),
     ("manual_order", "INTEGER"),
+    ("user_id", "INTEGER NOT NULL DEFAULT 1"),
+    ("group_id", "INTEGER"),
+    ("group_title", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 LIFECYCLE_ORDER: dict[str, int] = {
@@ -146,14 +230,7 @@ def compute_lifecycle(
     now_utc: datetime | None = None,
     info_archive_days: int = 7,
 ) -> str:
-    """Compute the item's lifecycle bucket in the configured timezone.
-
-    Guarantees:
-    - `undated` ("No date / FYI") strictly contains only items with due_date = None.
-    - Dated `info` items whose date is in the past go to `past` ("Done & Past").
-    - Undated `info` items auto-archive after `info_archive_days` (default 7).
-    - Pinned undated `info` items stay out of `past` for 30 days, then prompt "Archive?".
-    """
+    """Compute the item's lifecycle bucket in the configured timezone."""
     tz = ZoneInfo(tz_name)
     now = (now_utc or datetime.now(timezone.utc)).astimezone(tz)
     today_tz = now.date()
@@ -192,7 +269,6 @@ def compute_lifecycle(
                 return "this_week"
             return "later"
 
-        # Events and dated info items whose date has passed always go to "past"
         if is_passed:
             return "past"
         if day_diff == 0:
@@ -203,7 +279,6 @@ def compute_lifecycle(
             return "this_week"
         return "later"
 
-    # Undated items (due_date is strictly None)
     if kind == "info":
         msg_dt_tz = parse_dt_utc(item.get("msg_timestamp")).astimezone(tz)
         age_days = (today_tz - msg_dt_tz.date()).days
@@ -227,9 +302,8 @@ def compute_archive_prompt(
     tz = ZoneInfo(tz_name)
     now = (now_utc or datetime.now(timezone.utc)).astimezone(tz)
     snoozed = item.get("snoozed_until")
-    if snoozed:
-        if parse_dt_utc(snoozed).astimezone(tz) > now:
-            return False
+    if snoozed and parse_dt_utc(snoozed).astimezone(tz) > now:
+        return False
     msg_dt_tz = parse_dt_utc(item.get("msg_timestamp")).astimezone(tz)
     return (now.date() - msg_dt_tz.date()).days >= PINNED_INFO_EXPIRE_DAYS
 
@@ -240,13 +314,7 @@ def compute_urgency_metrics(
     tz_name: str = "Asia/Kolkata",
     now_utc: datetime | None = None,
 ) -> tuple[int, bool]:
-    """Derive effective_urgency (1..5) and is_urgent flag from model score + time proximity.
-
-    Rules:
-    - Undated info is capped at 3.
-    - Effective urgency boosts as due date approaches (<48h / <24h), and decays as overdue age grows.
-    - `is_urgent` is True ONLY if effective_urgency >= 4 AND item is overdue or due within 48h (and not past).
-    """
+    """Derive effective_urgency (1..5) and is_urgent flag from model score + time proximity."""
     base_urg = max(1, min(5, int(item.get("urgency", 3))))
     kind = item.get("kind") or "info"
     due_date_str = item.get("due_date") or item.get("event_date")
@@ -326,6 +394,12 @@ class Database:
         finally:
             conn.close()
 
+    def _backup_db_file(self) -> None:
+        if self.db_path.exists():
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            backup_path = self.db_path.with_name(f"{self.db_path.name}.bak-{stamp}")
+            shutil.copy2(self.db_path, backup_path)
+
     def _init_db(self) -> None:
         with self.connect() as conn:
             table_exists = conn.execute(
@@ -341,11 +415,7 @@ class Database:
                 missing = [(col, ddl) for col, ddl in MIGRATION_COLUMNS if col not in existing_cols]
 
                 if missing:
-                    if self.db_path.exists():
-                        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-                        backup_path = self.db_path.with_name(f"{self.db_path.name}.bak-{stamp}")
-                        shutil.copy2(self.db_path, backup_path)
-
+                    self._backup_db_file()
                     for col, ddl in missing:
                         conn.execute(f"ALTER TABLE updates ADD COLUMN {col} {ddl}")
 
@@ -366,21 +436,36 @@ class Database:
                                 (_infer_legacy_kind(lr["section"], lr["tag"], lr["due_date"]), lr["id"]),
                             )
 
-                conn.executescript(
-                    """
-                    CREATE INDEX IF NOT EXISTS idx_updates_due_date ON updates(due_date);
-                    CREATE INDEX IF NOT EXISTS idx_updates_dismissed ON updates(dismissed_at);
-                    CREATE TABLE IF NOT EXISTS sync_state (
-                        key TEXT PRIMARY KEY,
-                        value TEXT NOT NULL
-                    );
-                    CREATE TABLE IF NOT EXISTS api_usage (
-                        date_utc TEXT PRIMARY KEY,
-                        requests_count INTEGER NOT NULL DEFAULT 0,
-                        messages_processed INTEGER NOT NULL DEFAULT 0
-                    );
-                    """
-                )
+                # Ensure multi-user tables exist
+                conn.executescript(SCHEMA_SQL)
+
+                # If updates still has the legacy single-tenant UNIQUE constraint on primary_msg_id alone,
+                # rebuild it cleanly so multiple groups / users never collide on message IDs.
+                idx_list = conn.execute("PRAGMA index_list(updates)").fetchall()
+                has_global_msg_unique = False
+                for idx in idx_list:
+                    if idx["unique"]:
+                        idx_cols = [
+                            c["name"] for c in conn.execute(f"PRAGMA index_info('{idx['name']}')").fetchall()
+                        ]
+                        if idx_cols == ["primary_msg_id"]:
+                            has_global_msg_unique = True
+                            break
+
+                if has_global_msg_unique:
+                    if not missing:
+                        self._backup_db_file()
+                    self._rebuild_updates_table_without_global_unique(conn)
+
+            # Ensure indexes & state tables are up to date
+            conn.executescript(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_updates_user_group_msg
+                    ON updates(user_id, COALESCE(group_id, 0), primary_msg_id);
+                CREATE INDEX IF NOT EXISTS idx_updates_user_section ON updates(user_id, section);
+                CREATE INDEX IF NOT EXISTS idx_updates_user_group ON updates(user_id, group_id);
+                """
+            )
 
             # Backfill subjects from legacy tags if missing or 'General'
             rows_no_subj = conn.execute(
@@ -391,8 +476,137 @@ class Database:
                 if mapped != r["subject"]:
                     conn.execute("UPDATE updates SET subject = ? WHERE id = ?", (mapped, r["id"]))
 
-            # One-time verb re-classification migration with dry-run log
             self._run_kind_verb_migration(conn)
+            self._migrate_legacy_owner_workspace(conn)
+
+    def _rebuild_updates_table_without_global_unique(self, conn: sqlite3.Connection) -> None:
+        conn.executescript(
+            """
+            CREATE TABLE updates_mt_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL DEFAULT 1,
+                group_id INTEGER,
+                group_title TEXT NOT NULL DEFAULT '',
+                section TEXT NOT NULL CHECK(section IN ('academic', 'events', 'lost_found')),
+                tag TEXT NOT NULL DEFAULT 'INFO',
+                kind TEXT NOT NULL DEFAULT 'info' CHECK(kind IN ('deadline', 'event', 'info')),
+                subject TEXT,
+                title TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                urgency INTEGER NOT NULL DEFAULT 3 CHECK(urgency BETWEEN 1 AND 5),
+                event_date TEXT,
+                due_date TEXT,
+                due_time TEXT,
+                confidence REAL NOT NULL DEFAULT 1.0,
+                supersedes_id INTEGER,
+                sender_name TEXT NOT NULL,
+                sender_role TEXT DEFAULT '',
+                primary_msg_id INTEGER NOT NULL,
+                source_msg_ids TEXT NOT NULL DEFAULT '[]',
+                attachment_name TEXT DEFAULT '',
+                original_excerpt TEXT NOT NULL DEFAULT '',
+                telegram_link TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'done', 'pinned')),
+                is_demo INTEGER NOT NULL DEFAULT 0,
+                is_personal INTEGER NOT NULL DEFAULT 0,
+                manual_order INTEGER,
+                dismissed_at TEXT,
+                edited_by_user INTEGER NOT NULL DEFAULT 0,
+                acknowledged_at TEXT,
+                first_seen_at TEXT,
+                last_seen_at TEXT,
+                snoozed_until TEXT,
+                history TEXT NOT NULL DEFAULT '[]',
+                suggested_change TEXT,
+                msg_timestamp TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            INSERT INTO updates_mt_new (
+                id, user_id, group_id, group_title, section, tag, kind, subject, title, summary,
+                urgency, event_date, due_date, due_time, confidence, supersedes_id, sender_name,
+                sender_role, primary_msg_id, source_msg_ids, attachment_name, original_excerpt,
+                telegram_link, status, is_demo, is_personal, manual_order, dismissed_at,
+                edited_by_user, acknowledged_at, first_seen_at, last_seen_at, snoozed_until,
+                history, suggested_change, msg_timestamp, created_at
+            )
+            SELECT
+                id, COALESCE(user_id, 1), group_id, COALESCE(group_title, ''),
+                section, tag, kind, subject, title, summary,
+                urgency, event_date, due_date, due_time, confidence, supersedes_id, sender_name,
+                sender_role, primary_msg_id, source_msg_ids, attachment_name, original_excerpt,
+                telegram_link, status, is_demo, COALESCE(is_personal, 0), manual_order, dismissed_at,
+                edited_by_user, acknowledged_at, first_seen_at, last_seen_at, snoozed_until,
+                history, suggested_change, msg_timestamp, created_at
+            FROM updates;
+
+            DROP TABLE updates;
+            ALTER TABLE updates_mt_new RENAME TO updates;
+            CREATE INDEX IF NOT EXISTS idx_updates_status ON updates(status);
+            CREATE INDEX IF NOT EXISTS idx_updates_due_date ON updates(due_date);
+            CREATE INDEX IF NOT EXISTS idx_updates_dismissed ON updates(dismissed_at);
+            CREATE INDEX IF NOT EXISTS idx_updates_msg_ts ON updates(msg_timestamp DESC);
+            """
+        )
+
+    def _migrate_legacy_owner_workspace(self, conn: sqlite3.Connection) -> None:
+        """Preserve any pre-multi-tenant updates as an unclaimed admin workspace (user_id=1)."""
+        done = conn.execute(
+            "SELECT value FROM sync_state WHERE key = 'migration_multitenant_v1_done'"
+        ).fetchone()
+        if done and done["value"] == "1":
+            return
+
+        users_cnt = conn.execute("SELECT COUNT(*) as c FROM users").fetchone()["c"]
+        updates_cnt = conn.execute("SELECT COUNT(*) as c FROM updates").fetchone()["c"]
+        if users_cnt == 0 and updates_cnt > 0:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            conn.execute(
+                """
+                INSERT INTO users (
+                    id, identifier, display_name, password_hash, is_admin, needs_claim,
+                    group_title, created_at
+                ) VALUES (1, '__unclaimed_admin__', 'Admin', '', 1, 1, 'FOD Batch 2026', ?)
+                """,
+                (now_iso,),
+            )
+
+            # Copy single-tenant sync_state & api_usage into user_id=1
+            for st in conn.execute("SELECT key, value FROM sync_state").fetchall():
+                conn.execute(
+                    "INSERT OR IGNORE INTO user_state (user_id, key, value) VALUES (1, ?, ?)",
+                    (st["key"], st["value"]),
+                )
+            for us in conn.execute("SELECT date_utc, requests_count, messages_processed FROM api_usage").fetchall():
+                conn.execute(
+                    "INSERT OR IGNORE INTO user_api_usage (user_id, date_utc, requests_count, messages_processed) VALUES (1, ?, ?, ?)",
+                    (us["date_utc"], us["requests_count"], us["messages_processed"]),
+                )
+
+            real_cnt = conn.execute("SELECT COUNT(*) as c FROM updates WHERE is_demo = 0 AND is_personal = 0").fetchone()["c"]
+            last_msg_row = conn.execute("SELECT value FROM sync_state WHERE key = 'last_msg_id'").fetchone()
+            tail_row = conn.execute("SELECT value FROM sync_state WHERE key = 'last_batch_tail'").fetchone()
+            last_msg = int(last_msg_row["value"]) if last_msg_row and last_msg_row["value"].isdigit() else 0
+            tail_val = tail_row["value"] if tail_row else "[]"
+
+            if real_cnt > 0 or last_msg > 0:
+                cur = conn.execute(
+                    """
+                    INSERT INTO monitored_groups (user_id, chat_id, title, last_msg_id, last_batch_tail, enabled, created_at)
+                    VALUES (1, 'legacy_primary', 'FOD Batch 2026', ?, ?, 1, ?)
+                    """,
+                    (last_msg, tail_val, now_iso),
+                )
+                grp_id = cur.lastrowid
+                conn.execute(
+                    "UPDATE updates SET user_id = 1, group_id = ?, group_title = 'FOD Batch 2026' WHERE user_id = 1 AND is_demo = 0 AND is_personal = 0 AND group_id IS NULL",
+                    (grp_id,),
+                )
+
+        conn.execute(
+            "INSERT INTO sync_state (key, value) VALUES ('migration_multitenant_v1_done', '1') "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        )
 
     def _run_kind_verb_migration(self, conn: sqlite3.Connection) -> None:
         done_row = conn.execute(
@@ -410,70 +624,440 @@ class Database:
             if DEADLINE_VERB_RE.search(r["title"] or ""):
                 dry_run_matches.append({"id": r["id"], "section": r["section"], "title": r["title"]})
 
-        logger.info(
-            "migration_kind_v2 dry-run: %d info rows matched deadline verbs: %s",
-            len(dry_run_matches),
-            [m["id"] for m in dry_run_matches],
-        )
         conn.execute(
             "INSERT INTO sync_state (key, value) VALUES ('migration_kind_v2_dry_run_log', ?) "
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (json.dumps(dry_run_matches),),
         )
-
         for m in dry_run_matches:
             conn.execute("UPDATE updates SET kind = 'deadline' WHERE id = ?", (m["id"],))
-
         conn.execute(
             "INSERT INTO sync_state (key, value) VALUES ('migration_kind_v2_done', '1') "
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
         )
 
-    def get_state(self, key: str, default: str = "") -> str:
+    # ------------------------------------------------------------------
+    # Users, Sessions & Admin Claim
+    # ------------------------------------------------------------------
+
+    def has_unclaimed_admin(self) -> bool:
         with self.connect() as conn:
+            row = conn.execute("SELECT 1 FROM users WHERE needs_claim = 1 LIMIT 1").fetchone()
+            return row is not None
+
+    def get_unclaimed_admin_summary(self) -> dict[str, Any]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT id, group_title FROM users WHERE needs_claim = 1 LIMIT 1").fetchone()
+            if not row:
+                return {"has_unclaimed_admin": False}
+            cnt = conn.execute(
+                "SELECT COUNT(*) as c FROM updates WHERE user_id = ? AND dismissed_at IS NULL",
+                (row["id"],),
+            ).fetchone()["c"]
+            return {
+                "has_unclaimed_admin": True,
+                "group_title": row["group_title"],
+                "update_count": int(cnt),
+            }
+
+    def create_user(
+        self,
+        identifier: str,
+        password_hash: str,
+        display_name: str = "",
+        timezone_name: str = "Asia/Kolkata",
+    ) -> dict[str, Any]:
+        norm_id = identifier.strip().lower()
+        name = (display_name or identifier.split("@")[0]).strip() or norm_id
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO users (
+                    identifier, display_name, password_hash, is_admin, needs_claim,
+                    timezone, group_title, created_at
+                ) VALUES (?, ?, ?, 0, 0, ?, 'All Groups', ?)
+                """,
+                (norm_id, name, password_hash, timezone_name, now_iso),
+            )
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row)
+
+    def claim_admin_user(
+        self,
+        identifier: str,
+        password_hash: str,
+        display_name: str = "",
+    ) -> dict[str, Any] | None:
+        norm_id = identifier.strip().lower()
+        name = (display_name or identifier.split("@")[0]).strip() or "Admin"
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM users WHERE needs_claim = 1 LIMIT 1").fetchone()
+            if not row:
+                return None
+            conn.execute(
+                """
+                UPDATE users SET
+                    identifier = ?, display_name = ?, password_hash = ?,
+                    needs_claim = 0, is_admin = 1
+                WHERE id = ?
+                """,
+                (norm_id, name, password_hash, row["id"]),
+            )
+            updated = conn.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone()
+            return dict(updated) if updated else None
+
+    def get_user_by_identifier(self, identifier: str) -> dict[str, Any] | None:
+        norm_id = identifier.strip().lower()
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM users WHERE identifier = ? AND needs_claim = 0",
+                (norm_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def get_user_by_id(self, user_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            return dict(row) if row else None
+
+    def create_session(self, user_id: int, token_hash: str, days: int = 30) -> None:
+        now = datetime.now(timezone.utc)
+        exp = now + timedelta(days=days)
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO user_sessions (user_id, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                (user_id, token_hash, now.isoformat(), exp.isoformat()),
+            )
+
+    def get_user_by_session_hash(self, token_hash: str) -> dict[str, Any] | None:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT u.* FROM user_sessions s
+                JOIN users u ON u.id = s.user_id
+                WHERE s.token_hash = ? AND s.expires_at > ? AND u.needs_claim = 0
+                """,
+                (token_hash, now_iso),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_session_by_hash(self, token_hash: str) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM user_sessions WHERE token_hash = ?", (token_hash,))
+
+    def list_syncable_user_ids(self) -> list[int]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT u.id FROM users u
+                JOIN monitored_groups g ON g.user_id = u.id
+                WHERE u.needs_claim = 0
+                  AND u.telegram_api_id IS NOT NULL
+                  AND u.telegram_api_hash_enc != ''
+                  AND u.telegram_session_string_enc != ''
+                  AND u.gemini_api_key_enc != ''
+                  AND g.enabled = 1
+                """
+            ).fetchall()
+            return [int(r["id"]) for r in rows]
+
+    def update_user_gemini_key(self, user_id: int, enc_key: str, hint: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE users SET gemini_api_key_enc = ?, gemini_key_hint = ? WHERE id = ?",
+                (enc_key, hint, user_id),
+            )
+
+    def update_user_telegram(
+        self,
+        user_id: int,
+        api_id: int | None,
+        api_hash_enc: str,
+        session_enc: str,
+        phone_hint: str,
+        display_name: str,
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE users SET
+                    telegram_api_id = ?, telegram_api_hash_enc = ?,
+                    telegram_session_string_enc = ?, telegram_phone_hint = ?,
+                    telegram_display_name = ?
+                WHERE id = ?
+                """,
+                (api_id, api_hash_enc, session_enc, phone_hint, display_name, user_id),
+            )
+
+    # ------------------------------------------------------------------
+    # Telegram Interactive OTP Flow
+    # ------------------------------------------------------------------
+
+    def create_telegram_flow(
+        self,
+        user_id: int,
+        phone: str,
+        api_id: int,
+        api_hash_enc: str,
+        phone_code_hash: str,
+        temp_session_enc: str,
+    ) -> str:
+        flow_id = uuid.uuid4().hex
+        now = datetime.now(timezone.utc)
+        exp = now + timedelta(minutes=15)
+        with self.connect() as conn:
+            conn.execute("DELETE FROM telegram_login_flows WHERE user_id = ?", (user_id,))
+            conn.execute(
+                """
+                INSERT INTO telegram_login_flows (
+                    flow_id, user_id, phone, api_id, api_hash_enc,
+                    phone_code_hash, temp_session_enc, step, created_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'awaiting_code', ?, ?)
+                """,
+                (
+                    flow_id,
+                    user_id,
+                    phone,
+                    api_id,
+                    api_hash_enc,
+                    phone_code_hash,
+                    temp_session_enc,
+                    now.isoformat(),
+                    exp.isoformat(),
+                ),
+            )
+        return flow_id
+
+    def get_telegram_flow(self, flow_id: str, user_id: int) -> dict[str, Any] | None:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM telegram_login_flows WHERE flow_id = ? AND user_id = ? AND expires_at > ?",
+                (flow_id, user_id, now_iso),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def update_telegram_flow_step(self, flow_id: str, step: str, temp_session_enc: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE telegram_login_flows SET step = ?, temp_session_enc = ? WHERE flow_id = ?",
+                (step, temp_session_enc, flow_id),
+            )
+
+    def delete_telegram_flow(self, flow_id: str) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM telegram_login_flows WHERE flow_id = ?", (flow_id,))
+
+    # ------------------------------------------------------------------
+    # Monitored Groups (Multi-Group per User)
+    # ------------------------------------------------------------------
+
+    def list_monitored_groups(self, user_id: int, enabled_only: bool = False) -> list[dict[str, Any]]:
+        clause = "user_id = ?" + (" AND enabled = 1" if enabled_only else "")
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM monitored_groups WHERE {clause} ORDER BY enabled DESC, id ASC",
+                (user_id,),
+            ).fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                d = dict(r)
+                d["enabled"] = bool(d.get("enabled", 1))
+                cnt = conn.execute(
+                    "SELECT COUNT(*) as c FROM updates WHERE user_id = ? AND group_id = ? AND dismissed_at IS NULL AND is_demo = 0",
+                    (user_id, d["id"]),
+                ).fetchone()["c"]
+                d["item_count"] = int(cnt)
+                out.append(d)
+            return out
+
+    def save_monitored_groups(self, user_id: int, groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Upsert selected monitored groups; disable unselected ones while preserving cursors."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        incoming_chat_ids = {str(g["chat_id"]).strip() for g in groups if str(g.get("chat_id", "")).strip()}
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT id, chat_id FROM monitored_groups WHERE user_id = ?",
+                (user_id,),
+            ).fetchall()
+            for ex in existing:
+                if ex["chat_id"] not in incoming_chat_ids:
+                    conn.execute(
+                        "UPDATE monitored_groups SET enabled = 0 WHERE id = ?",
+                        (ex["id"],),
+                    )
+
+            for g in groups:
+                cid = str(g.get("chat_id", "")).strip()
+                if not cid:
+                    continue
+                title = (g.get("title") or cid).strip()[:120]
+                enabled = 1 if g.get("enabled", True) else 0
+                conn.execute(
+                    """
+                    INSERT INTO monitored_groups (user_id, chat_id, title, enabled, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(user_id, chat_id) DO UPDATE SET
+                        title = excluded.title,
+                        enabled = excluded.enabled
+                    """,
+                    (user_id, cid, title, enabled, now_iso),
+                )
+        return self.list_monitored_groups(user_id)
+
+    def add_manual_group(self, user_id: int, chat_id: str, title: str = "") -> dict[str, Any]:
+        cid = chat_id.strip()
+        grp_title = (title or cid).strip()[:120]
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO monitored_groups (user_id, chat_id, title, enabled, created_at)
+                VALUES (?, ?, ?, 1, ?)
+                ON CONFLICT(user_id, chat_id) DO UPDATE SET
+                    title = excluded.title,
+                    enabled = 1
+                """,
+                (user_id, cid, grp_title, now_iso),
+            )
+            row = conn.execute(
+                "SELECT * FROM monitored_groups WHERE user_id = ? AND chat_id = ?",
+                (user_id, cid),
+            ).fetchone()
+            d = dict(row)
+            d["enabled"] = bool(d["enabled"])
+            d["item_count"] = 0
+            return d
+
+    def update_group_cursor(
+        self,
+        group_id: int,
+        user_id: int,
+        last_msg_id: int,
+        tail_json: str,
+        synced_at: str,
+        resolved_title: str | None = None,
+    ) -> None:
+        with self.connect() as conn:
+            if resolved_title:
+                conn.execute(
+                    """
+                    UPDATE monitored_groups SET
+                        last_msg_id = ?, last_batch_tail = ?, last_synced_at = ?, title = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (last_msg_id, tail_json, synced_at, resolved_title[:120], group_id, user_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE monitored_groups SET
+                        last_msg_id = ?, last_batch_tail = ?, last_synced_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (last_msg_id, tail_json, synced_at, group_id, user_id),
+                )
+
+    def migrate_legacy_group_chat_id(self, user_id: int, chat_id: str, title: str) -> None:
+        """Replace 'legacy_primary' placeholder with actual Telegram chat_id when importing .env."""
+        cid = chat_id.strip()
+        if not cid:
+            return
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM monitored_groups WHERE user_id = ? AND chat_id = 'legacy_primary'",
+                (user_id,),
+            ).fetchone()
+            if row:
+                conn.execute(
+                    "UPDATE monitored_groups SET chat_id = ?, title = ? WHERE id = ?",
+                    (cid, title or cid, row["id"]),
+                )
+                conn.execute(
+                    "UPDATE updates SET group_title = ? WHERE user_id = ? AND group_id = ?",
+                    (title or cid, user_id, row["id"]),
+                )
+
+    # ------------------------------------------------------------------
+    # Per-User State & Quota Tracking
+    # ------------------------------------------------------------------
+
+    def get_state(self, key: str, default: str = "", user_id: int | None = None) -> str:
+        with self.connect() as conn:
+            if user_id is not None:
+                row = conn.execute(
+                    "SELECT value FROM user_state WHERE user_id = ? AND key = ?",
+                    (user_id, key),
+                ).fetchone()
+                if row:
+                    return row["value"]
+                return default
             row = conn.execute("SELECT value FROM sync_state WHERE key = ?", (key,)).fetchone()
             return row["value"] if row else default
 
-    def set_state(self, key: str, value: str) -> None:
+    def set_state(self, key: str, value: str, user_id: int | None = None) -> None:
         with self.connect() as conn:
+            if user_id is not None:
+                conn.execute(
+                    "INSERT INTO user_state (user_id, key, value) VALUES (?, ?, ?) "
+                    "ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value",
+                    (user_id, key, value),
+                )
+                return
             conn.execute(
                 "INSERT INTO sync_state (key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, value),
             )
 
-    def record_api_usage(self, requests_inc: int, messages_inc: int) -> None:
+    def record_api_usage(self, requests_inc: int, messages_inc: int, user_id: int = 1) -> None:
         today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         with self.connect() as conn:
             conn.execute(
-                "INSERT INTO api_usage (date_utc, requests_count, messages_processed) VALUES (?, ?, ?) "
-                "ON CONFLICT(date_utc) DO UPDATE SET "
-                "requests_count = api_usage.requests_count + excluded.requests_count, "
-                "messages_processed = api_usage.messages_processed + excluded.messages_processed",
-                (today_utc, requests_inc, messages_inc),
+                "INSERT INTO user_api_usage (user_id, date_utc, requests_count, messages_processed) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(user_id, date_utc) DO UPDATE SET "
+                "requests_count = user_api_usage.requests_count + excluded.requests_count, "
+                "messages_processed = user_api_usage.messages_processed + excluded.messages_processed",
+                (user_id, today_utc, requests_inc, messages_inc),
             )
 
-    def get_today_usage(self) -> dict[str, int]:
+    def get_today_usage(self, user_id: int = 1) -> dict[str, int]:
         today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT requests_count, messages_processed FROM api_usage WHERE date_utc = ?",
-                (today_utc,),
+                "SELECT requests_count, messages_processed FROM user_api_usage WHERE user_id = ? AND date_utc = ?",
+                (user_id, today_utc),
             ).fetchone()
             return {
                 "requests_today": int(row["requests_count"]) if row else 0,
                 "messages_today": int(row["messages_processed"]) if row else 0,
             }
 
-    def has_real_updates(self) -> bool:
+    def has_real_updates(self, user_id: int = 1) -> bool:
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT 1 FROM updates WHERE is_demo = 0 AND dismissed_at IS NULL LIMIT 1"
+                "SELECT 1 FROM updates WHERE user_id = ? AND is_demo = 0 AND dismissed_at IS NULL LIMIT 1",
+                (user_id,),
             ).fetchone()
             return row is not None
 
-    def upsert_update(self, item: dict[str, Any]) -> int:
+    # ------------------------------------------------------------------
+    # Updates CRUD (User + Multi-Group Scoped)
+    # ------------------------------------------------------------------
+
+    def upsert_update(
+        self,
+        item: dict[str, Any],
+        user_id: int | None = None,
+        group_id: int | None = None,
+        group_title: str | None = None,
+    ) -> int:
         now_iso = datetime.now(timezone.utc).isoformat()
+        uid = int(user_id if user_id is not None else item.get("user_id", 1))
+        gid = group_id if group_id is not None else item.get("group_id")
+        gtitle = (group_title if group_title is not None else item.get("group_title", "")) or ""
         primary_msg_id = int(item["primary_msg_id"])
         due_date = item.get("due_date") or item.get("event_date") or None
         due_time = item.get("due_time") or None
@@ -483,8 +1067,8 @@ class Database:
 
         with self.connect() as conn:
             existing = conn.execute(
-                "SELECT id, dismissed_at, edited_by_user FROM updates WHERE primary_msg_id = ?",
-                (primary_msg_id,),
+                "SELECT id, dismissed_at, edited_by_user FROM updates WHERE user_id = ? AND COALESCE(group_id, 0) = COALESCE(?, 0) AND primary_msg_id = ?",
+                (uid, gid, primary_msg_id),
             ).fetchone()
 
             if existing:
@@ -496,15 +1080,16 @@ class Database:
                 conn.execute(
                     """
                     UPDATE updates SET
-                        section = ?, tag = ?, kind = ?, subject = ?,
+                        group_title = ?, section = ?, tag = ?, kind = ?, subject = ?,
                         title = ?, summary = ?, urgency = ?,
                         event_date = ?, due_date = ?, due_time = ?,
                         confidence = ?, sender_name = ?, sender_role = ?,
                         source_msg_ids = ?, attachment_name = ?,
                         original_excerpt = ?, telegram_link = ?
-                    WHERE id = ?
+                    WHERE id = ? AND user_id = ?
                     """,
                     (
+                        gtitle,
                         item["section"],
                         item.get("tag", subject.upper()[:10]),
                         kind,
@@ -523,6 +1108,7 @@ class Database:
                         item.get("original_excerpt", ""),
                         item.get("telegram_link", ""),
                         existing["id"],
+                        uid,
                     ),
                 )
                 return int(existing["id"])
@@ -530,6 +1116,7 @@ class Database:
             cur = conn.execute(
                 """
                 INSERT INTO updates (
+                    user_id, group_id, group_title,
                     section, tag, kind, subject, title, summary, urgency,
                     event_date, due_date, due_time, confidence, supersedes_id,
                     sender_name, sender_role, primary_msg_id, source_msg_ids,
@@ -537,9 +1124,12 @@ class Database:
                     status, is_demo, dismissed_at, edited_by_user,
                     acknowledged_at, first_seen_at, last_seen_at,
                     snoozed_until, history, suggested_change, msg_timestamp, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL, ?, NULL, NULL, ?, NULL, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL, ?, NULL, NULL, ?, NULL, ?, ?)
                 """,
                 (
+                    uid,
+                    gid,
+                    gtitle,
                     item["section"],
                     item.get("tag", subject.upper()[:10]),
                     kind,
@@ -575,12 +1165,13 @@ class Database:
         patch: dict[str, Any],
         source_msg_id: int,
         change_note: str = "",
+        user_id: int = 1,
     ) -> dict[str, Any] | None:
         now_iso = datetime.now(timezone.utc).isoformat()
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT * FROM updates WHERE id = ? AND dismissed_at IS NULL",
-                (target_id,),
+                "SELECT * FROM updates WHERE id = ? AND user_id = ? AND dismissed_at IS NULL",
+                (target_id, user_id),
             ).fetchone()
             if not row:
                 return None
@@ -608,10 +1199,13 @@ class Database:
                     "detected_at": now_iso,
                 }
                 conn.execute(
-                    "UPDATE updates SET suggested_change = ? WHERE id = ?",
-                    (json.dumps(suggestion), target_id),
+                    "UPDATE updates SET suggested_change = ? WHERE id = ? AND user_id = ?",
+                    (json.dumps(suggestion), target_id, user_id),
                 )
-                updated_row = conn.execute("SELECT * FROM updates WHERE id = ?", (target_id,)).fetchone()
+                updated_row = conn.execute(
+                    "SELECT * FROM updates WHERE id = ? AND user_id = ?",
+                    (target_id, user_id),
+                ).fetchone()
                 return self._row_to_dict(updated_row) if updated_row else None
 
             history = list(existing.get("history") or [])
@@ -638,7 +1232,7 @@ class Database:
                     event_date = ?, due_date = ?, due_time = ?,
                     subject = ?, kind = ?, source_msg_ids = ?,
                     history = ?, supersedes_id = ?
-                WHERE id = ?
+                WHERE id = ? AND user_id = ?
                 """,
                 (
                     new_title,
@@ -653,15 +1247,22 @@ class Database:
                     json.dumps(history),
                     source_msg_id,
                     target_id,
+                    user_id,
                 ),
             )
-            updated_row = conn.execute("SELECT * FROM updates WHERE id = ?", (target_id,)).fetchone()
+            updated_row = conn.execute(
+                "SELECT * FROM updates WHERE id = ? AND user_id = ?",
+                (target_id, user_id),
+            ).fetchone()
             return self._row_to_dict(updated_row) if updated_row else None
 
-    def accept_suggested_change(self, update_id: int) -> dict[str, Any] | None:
+    def accept_suggested_change(self, update_id: int, user_id: int = 1) -> dict[str, Any] | None:
         now_iso = datetime.now(timezone.utc).isoformat()
         with self.connect() as conn:
-            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM updates WHERE id = ? AND user_id = ?",
+                (update_id, user_id),
+            ).fetchone()
             if not row:
                 return None
             existing = self._row_to_dict(row)
@@ -689,7 +1290,7 @@ class Database:
                     title = ?, summary = ?, due_date = ?, event_date = ?,
                     due_time = ?, urgency = ?, history = ?, source_msg_ids = ?,
                     suggested_change = NULL
-                WHERE id = ?
+                WHERE id = ? AND user_id = ?
                 """,
                 (
                     sugg.get("title") or existing["title"],
@@ -701,22 +1302,38 @@ class Database:
                     json.dumps(history),
                     json.dumps(sources),
                     update_id,
+                    user_id,
                 ),
             )
-            updated = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            updated = conn.execute(
+                "SELECT * FROM updates WHERE id = ? AND user_id = ?",
+                (update_id, user_id),
+            ).fetchone()
             return self._row_to_dict(updated) if updated else None
 
-    def ignore_suggested_change(self, update_id: int) -> dict[str, Any] | None:
+    def ignore_suggested_change(self, update_id: int, user_id: int = 1) -> dict[str, Any] | None:
         with self.connect() as conn:
-            conn.execute("UPDATE updates SET suggested_change = NULL WHERE id = ?", (update_id,))
-            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            conn.execute(
+                "UPDATE updates SET suggested_change = NULL WHERE id = ? AND user_id = ?",
+                (update_id, user_id),
+            )
+            row = conn.execute(
+                "SELECT * FROM updates WHERE id = ? AND user_id = ?",
+                (update_id, user_id),
+            ).fetchone()
             return self._row_to_dict(row) if row else None
 
-    def snooze_archive_prompt(self, update_id: int, days: int = 30) -> dict[str, Any] | None:
+    def snooze_archive_prompt(self, update_id: int, days: int = 30, user_id: int = 1) -> dict[str, Any] | None:
         until = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
         with self.connect() as conn:
-            conn.execute("UPDATE updates SET snoozed_until = ? WHERE id = ?", (until, update_id))
-            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            conn.execute(
+                "UPDATE updates SET snoozed_until = ? WHERE id = ? AND user_id = ?",
+                (until, update_id, user_id),
+            )
+            row = conn.execute(
+                "SELECT * FROM updates WHERE id = ? AND user_id = ?",
+                (update_id, user_id),
+            ).fetchone()
             return self._row_to_dict(row) if row else None
 
     def get_open_items_context(
@@ -726,8 +1343,12 @@ class Database:
         now_utc: datetime | None = None,
         info_archive_days: int = 7,
         limit: int = 25,
+        user_id: int = 1,
+        group_id: int | None = None,
     ) -> list[dict[str, Any]]:
         items = self.list_updates(
+            user_id=user_id,
+            group_id=group_id,
             include_past=False,
             tz_name=tz_name,
             now_utc=now_utc,
@@ -777,18 +1398,23 @@ class Database:
         min_urgency: int | None = None,
         has_attachment: bool | None = None,
         sender: str | None = None,
+        group_id: int | None = None,
         include_past: bool = False,
         include_demo: bool | None = None,
         tz_name: str = "Asia/Kolkata",
         now_utc: datetime | None = None,
         info_archive_days: int = 7,
+        user_id: int = 1,
     ) -> list[dict[str, Any]]:
-        clauses = ["dismissed_at IS NULL"]
-        params: list[Any] = []
+        clauses = ["user_id = ?", "dismissed_at IS NULL"]
+        params: list[Any] = [user_id]
 
-        if include_demo is False or (include_demo is None and self.has_real_updates()):
+        if include_demo is False or (include_demo is None and self.has_real_updates(user_id=user_id)):
             clauses.append("is_demo = 0")
 
+        if group_id is not None:
+            clauses.append("group_id = ?")
+            params.append(group_id)
         if section and section != "all":
             clauses.append("section = ?")
             params.append(section)
@@ -821,11 +1447,11 @@ class Database:
         if search:
             like = f"%{search.strip()}%"
             clauses.append(
-                "(title LIKE ? OR summary LIKE ? OR sender_name LIKE ? OR attachment_name LIKE ? OR original_excerpt LIKE ? OR COALESCE(subject, '') LIKE ?)"
+                "(title LIKE ? OR summary LIKE ? OR sender_name LIKE ? OR attachment_name LIKE ? OR original_excerpt LIKE ? OR COALESCE(subject, '') LIKE ? OR COALESCE(group_title, '') LIKE ?)"
             )
-            params.extend([like, like, like, like, like, like])
+            params.extend([like, like, like, like, like, like, like])
 
-        last_visit_iso = self.get_state("last_visit_at", "")
+        last_visit_iso = self.get_state("last_visit_at", "", user_id=user_id)
         last_visit_dt = parse_dt_utc(last_visit_iso) if last_visit_iso else None
 
         with self.connect() as conn:
@@ -863,7 +1489,6 @@ class Database:
             manual_rank = (0, int(manual)) if manual is not None else (1, 0)
 
             if lc == "overdue":
-                # Freshest overdue first: reverse due_date / due_time descending
                 dd = it.get("due_date") or "0000-01-01"
                 dt_str = it.get("due_time") or "00:00"
                 try:
@@ -906,11 +1531,15 @@ class Database:
     def get_counts(
         self,
         section: str | None = None,
+        group_id: int | None = None,
         tz_name: str = "Asia/Kolkata",
         now_utc: datetime | None = None,
         info_archive_days: int = 7,
+        user_id: int = 1,
     ) -> dict[str, Any]:
         all_items = self.list_updates(
+            user_id=user_id,
+            group_id=group_id,
             include_past=True,
             tz_name=tz_name,
             now_utc=now_utc,
@@ -955,11 +1584,9 @@ class Database:
                         counts["done"] += 1
                 continue
 
-            # Section nav counts always reflect all sections
             counts[sec] += 1
             counts["all"] += 1
 
-            # Shortcut & calendar counts follow the active section
             if target_sec is not None and sec != target_sec:
                 continue
 
@@ -998,15 +1625,21 @@ class Database:
         counts["date_meta"] = date_meta
         return counts
 
-    def update_status(self, update_id: int, status: str) -> dict[str, Any] | None:
+    def update_status(self, update_id: int, status: str, user_id: int = 1) -> dict[str, Any] | None:
         if status not in {"active", "done", "pinned"}:
             raise ValueError("Invalid status")
         with self.connect() as conn:
-            conn.execute("UPDATE updates SET status = ? WHERE id = ?", (status, update_id))
-            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            conn.execute(
+                "UPDATE updates SET status = ? WHERE id = ? AND user_id = ?",
+                (status, update_id, user_id),
+            )
+            row = conn.execute(
+                "SELECT * FROM updates WHERE id = ? AND user_id = ?",
+                (update_id, user_id),
+            ).fetchone()
             return self._row_to_dict(row) if row else None
 
-    def edit_update(self, update_id: int, fields: dict[str, Any]) -> dict[str, Any] | None:
+    def edit_update(self, update_id: int, fields: dict[str, Any], user_id: int = 1) -> dict[str, Any] | None:
         allowed = {"title", "summary", "due_date", "due_time", "section", "kind", "subject"}
         updates_map = {k: v for k, v in fields.items() if k in allowed}
         if "due_date" in updates_map:
@@ -1016,56 +1649,75 @@ class Database:
 
         updates_map["edited_by_user"] = 1
         set_clause = ", ".join(f"{k} = ?" for k in updates_map)
-        params = list(updates_map.values()) + [update_id]
+        params = list(updates_map.values()) + [update_id, user_id]
 
         with self.connect() as conn:
-            conn.execute(f"UPDATE updates SET {set_clause} WHERE id = ?", params)
-            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            conn.execute(f"UPDATE updates SET {set_clause} WHERE id = ? AND user_id = ?", params)
+            row = conn.execute(
+                "SELECT * FROM updates WHERE id = ? AND user_id = ?",
+                (update_id, user_id),
+            ).fetchone()
             return self._row_to_dict(row) if row else None
 
-    def acknowledge_update(self, update_id: int) -> dict[str, Any] | None:
+    def acknowledge_update(self, update_id: int, user_id: int = 1) -> dict[str, Any] | None:
         now_iso = datetime.now(timezone.utc).isoformat()
         with self.connect() as conn:
             conn.execute(
-                "UPDATE updates SET acknowledged_at = ? WHERE id = ?",
-                (now_iso, update_id),
+                "UPDATE updates SET acknowledged_at = ? WHERE id = ? AND user_id = ?",
+                (now_iso, update_id, user_id),
             )
-            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM updates WHERE id = ? AND user_id = ?",
+                (update_id, user_id),
+            ).fetchone()
             return self._row_to_dict(row) if row else None
 
-    def unacknowledge_update(self, update_id: int) -> dict[str, Any] | None:
+    def unacknowledge_update(self, update_id: int, user_id: int = 1) -> dict[str, Any] | None:
         with self.connect() as conn:
             conn.execute(
-                "UPDATE updates SET acknowledged_at = NULL, status = 'active' WHERE id = ?",
-                (update_id,),
+                "UPDATE updates SET acknowledged_at = NULL, status = 'active' WHERE id = ? AND user_id = ?",
+                (update_id, user_id),
             )
-            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM updates WHERE id = ? AND user_id = ?",
+                (update_id, user_id),
+            ).fetchone()
             return self._row_to_dict(row) if row else None
 
-    def dismiss_update(self, update_id: int) -> bool:
+    def dismiss_update(self, update_id: int, user_id: int = 1) -> bool:
         now_iso = datetime.now(timezone.utc).isoformat()
         with self.connect() as conn:
             cur = conn.execute(
-                "UPDATE updates SET dismissed_at = ? WHERE id = ? AND dismissed_at IS NULL",
-                (now_iso, update_id),
+                "UPDATE updates SET dismissed_at = ? WHERE id = ? AND user_id = ? AND dismissed_at IS NULL",
+                (now_iso, update_id, user_id),
             )
             return cur.rowcount > 0
 
-    def restore_update(self, update_id: int) -> dict[str, Any] | None:
+    def restore_update(self, update_id: int, user_id: int = 1) -> dict[str, Any] | None:
         with self.connect() as conn:
-            conn.execute("UPDATE updates SET dismissed_at = NULL WHERE id = ?", (update_id,))
-            row = conn.execute("SELECT * FROM updates WHERE id = ?", (update_id,)).fetchone()
+            conn.execute(
+                "UPDATE updates SET dismissed_at = NULL WHERE id = ? AND user_id = ?",
+                (update_id, user_id),
+            )
+            row = conn.execute(
+                "SELECT * FROM updates WHERE id = ? AND user_id = ?",
+                (update_id, user_id),
+            ).fetchone()
             return self._row_to_dict(row) if row else None
 
     def clear_past(
         self,
         section: str | None = None,
+        group_id: int | None = None,
         tz_name: str = "Asia/Kolkata",
         now_utc: datetime | None = None,
         info_archive_days: int = 7,
+        user_id: int = 1,
     ) -> list[int]:
         all_items = self.list_updates(
+            user_id=user_id,
             section=section,
+            group_id=group_id,
             include_past=True,
             tz_name=tz_name,
             now_utc=now_utc,
@@ -1078,24 +1730,27 @@ class Database:
         placeholders = ",".join("?" for _ in past_ids)
         with self.connect() as conn:
             conn.execute(
-                f"UPDATE updates SET dismissed_at = ? WHERE id IN ({placeholders})",
-                [now_iso, *past_ids],
+                f"UPDATE updates SET dismissed_at = ? WHERE user_id = ? AND id IN ({placeholders})",
+                [now_iso, user_id, *past_ids],
             )
         return past_ids
 
     def dismiss_old_overdue(
         self,
         section: str | None = None,
+        group_id: int | None = None,
         min_days: int = 14,
         tz_name: str = "Asia/Kolkata",
         now_utc: datetime | None = None,
         info_archive_days: int = 7,
+        user_id: int = 1,
     ) -> list[int]:
-        """Soft-delete overdue items >= min_days old, returning their IDs for Undo."""
         tz = ZoneInfo(tz_name)
         today_tz = (now_utc or datetime.now(timezone.utc)).astimezone(tz).date()
         all_items = self.list_updates(
+            user_id=user_id,
             section=section,
+            group_id=group_id,
             include_past=False,
             tz_name=tz_name,
             now_utc=now_utc,
@@ -1115,8 +1770,8 @@ class Database:
         placeholders = ",".join("?" for _ in old_ids)
         with self.connect() as conn:
             conn.execute(
-                f"UPDATE updates SET dismissed_at = ? WHERE id IN ({placeholders})",
-                [now_iso, *old_ids],
+                f"UPDATE updates SET dismissed_at = ? WHERE user_id = ? AND id IN ({placeholders})",
+                [now_iso, user_id, *old_ids],
             )
         return old_ids
 
@@ -1127,16 +1782,20 @@ class Database:
         due_time: str | None = None,
         section: str = "academic",
         subject: str | None = "Personal",
+        user_id: int = 1,
     ) -> dict[str, Any]:
-        """Create a user-owned personal todo (never overwritten or removed by Telegram sync)."""
         now_iso = datetime.now(timezone.utc).isoformat()
         with self.connect() as conn:
-            min_row = conn.execute("SELECT MIN(primary_msg_id) as m FROM updates").fetchone()
+            min_row = conn.execute(
+                "SELECT MIN(primary_msg_id) as m FROM updates WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
             min_val = int(min_row["m"]) if min_row and min_row["m"] is not None else 0
             next_local_id = min(0, min_val) - 1
             cur = conn.execute(
                 """
                 INSERT INTO updates (
+                    user_id, group_id, group_title,
                     section, tag, kind, subject, title, summary, urgency,
                     event_date, due_date, due_time, confidence, supersedes_id,
                     sender_name, sender_role, primary_msg_id, source_msg_ids,
@@ -1144,9 +1803,10 @@ class Database:
                     status, is_demo, is_personal, manual_order, dismissed_at,
                     edited_by_user, acknowledged_at, first_seen_at, last_seen_at,
                     snoozed_until, history, suggested_change, msg_timestamp, created_at
-                ) VALUES (?, 'TODO', 'deadline', ?, ?, '', 3, ?, ?, ?, 1.0, NULL, 'You', 'Personal', ?, '[]', '', '', '', 'active', 0, 1, NULL, NULL, 1, NULL, ?, NULL, NULL, '[]', NULL, ?, ?)
+                ) VALUES (?, NULL, '', ?, 'TODO', 'deadline', ?, ?, '', 3, ?, ?, ?, 1.0, NULL, 'You', 'Personal', ?, '[]', '', '', '', 'active', 0, 1, NULL, NULL, 1, NULL, ?, NULL, NULL, '[]', NULL, ?, ?)
                 """,
                 (
+                    user_id,
                     section,
                     subject or "Personal",
                     title.strip(),
@@ -1162,49 +1822,60 @@ class Database:
             row = conn.execute("SELECT * FROM updates WHERE id = ?", (cur.lastrowid,)).fetchone()
             return self._row_to_dict(row)
 
-    def reorder_bucket(self, ordered_ids: list[int]) -> int:
+    def reorder_bucket(self, ordered_ids: list[int], user_id: int = 1) -> int:
         with self.connect() as conn:
+            updated = 0
             for idx, uid in enumerate(ordered_ids):
-                conn.execute("UPDATE updates SET manual_order = ? WHERE id = ?", (idx, uid))
-            return len(ordered_ids)
+                cur = conn.execute(
+                    "UPDATE updates SET manual_order = ? WHERE id = ? AND user_id = ?",
+                    (idx, uid, user_id),
+                )
+                updated += cur.rowcount
+            return updated
 
-    def restore_many(self, ids: list[int]) -> int:
+    def restore_many(self, ids: list[int], user_id: int = 1) -> int:
         if not ids:
             return 0
         placeholders = ",".join("?" for _ in ids)
         with self.connect() as conn:
             cur = conn.execute(
-                f"UPDATE updates SET dismissed_at = NULL WHERE id IN ({placeholders})",
-                ids,
+                f"UPDATE updates SET dismissed_at = NULL WHERE user_id = ? AND id IN ({placeholders})",
+                [user_id, *ids],
             )
             return cur.rowcount
 
-    def mark_seen(self) -> str:
+    def mark_seen(self, user_id: int = 1) -> str:
         now_iso = datetime.now(timezone.utc).isoformat()
-        self.set_state("last_visit_at", now_iso)
+        self.set_state("last_visit_at", now_iso, user_id=user_id)
         with self.connect() as conn:
             conn.execute(
-                "UPDATE updates SET last_seen_at = ? WHERE dismissed_at IS NULL",
-                (now_iso,),
+                "UPDATE updates SET last_seen_at = ? WHERE user_id = ? AND dismissed_at IS NULL",
+                (now_iso, user_id),
             )
         return now_iso
 
-    def clear_demo(self) -> int:
+    def clear_demo(self, user_id: int = 1) -> int:
         with self.connect() as conn:
-            cur = conn.execute("DELETE FROM updates WHERE is_demo = 1")
+            cur = conn.execute("DELETE FROM updates WHERE user_id = ? AND is_demo = 1", (user_id,))
             return cur.rowcount
 
-    def delete_update(self, update_id: int) -> bool:
-        return self.dismiss_update(update_id)
+    def delete_update(self, update_id: int, user_id: int = 1) -> bool:
+        return self.dismiss_update(update_id, user_id=user_id)
 
-    def has_any_updates(self) -> bool:
+    def has_any_updates(self, user_id: int = 1) -> bool:
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT COUNT(*) as cnt FROM updates WHERE dismissed_at IS NULL"
+                "SELECT COUNT(*) as cnt FROM updates WHERE user_id = ? AND dismissed_at IS NULL",
+                (user_id,),
             ).fetchone()
             return bool(row and row["cnt"] > 0)
 
-    def seed_demo_data(self, reference_now: datetime | None = None, tz_name: str = "Asia/Kolkata") -> int:
+    def seed_demo_data(
+        self,
+        reference_now: datetime | None = None,
+        tz_name: str = "Asia/Kolkata",
+        user_id: int = 1,
+    ) -> int:
         tz = ZoneInfo(tz_name)
         now = (reference_now or datetime.now(timezone.utc)).astimezone(tz)
         today = now.strftime("%Y-%m-%d")
@@ -1370,7 +2041,7 @@ class Database:
         ]
         count = 0
         for item in samples:
-            if self.upsert_update(item) > 0:
+            if self.upsert_update(item, user_id=user_id) > 0:
                 count += 1
         return count
 

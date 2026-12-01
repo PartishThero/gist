@@ -38,6 +38,7 @@ interface UpdateRowProps {
   item: PulseUpdate
   timezone: string
   availableSubjects?: string[]
+  showGroupBadge?: boolean
   isFocused?: boolean
   isDragging?: boolean
   draggableEnabled?: boolean
@@ -61,6 +62,7 @@ export function UpdateRow({
   item,
   timezone,
   availableSubjects = [],
+  showGroupBadge = false,
   isFocused = false,
   isDragging = false,
   draggableEnabled = false,
@@ -243,6 +245,15 @@ export function UpdateRow({
             >
               {item.title}
             </span>
+
+            {showGroupBadge && item.group_title && (
+              <span
+                title={`From group: ${item.group_title}`}
+                className="hidden md:inline-block shrink-0 max-w-[135px] truncate rounded-md bg-[#F1F5F9] border border-[#E2E8F0] px-1.5 py-0.5 text-[11px] font-medium text-[#475569]"
+              >
+                {item.group_title}
+              </span>
+            )}
 
             {item.has_attachment && (
               <Paperclip
