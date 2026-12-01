@@ -186,3 +186,17 @@ export function formatRelativeAge(iso: string, now = new Date()): string {
   if (diffDays < 7) return `${diffDays}d ago`
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
+
+export function truncateAtWordBoundary(
+  text: string,
+  maxLen = 140
+): { text: string; isTruncated: boolean } {
+  const clean = (text || '').trim()
+  if (clean.length <= maxLen) {
+    return { text: clean, isTruncated: false }
+  }
+  const slice = clean.slice(0, maxLen)
+  const lastSpace = slice.lastIndexOf(' ')
+  const cut = lastSpace > Math.floor(maxLen * 0.5) ? slice.slice(0, lastSpace) : slice
+  return { text: `${cut.replace(/[.,;:\s]+$/, '')}…`, isTruncated: true }
+}

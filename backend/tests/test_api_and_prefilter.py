@@ -401,3 +401,68 @@ def test_round2_calendar_dots_match_active_section_rows(tmp_path: Path):
             assert rows["total"] >= 1
     assert "2026-12-08" not in client.get("/api/counts", params={"section": "academic"}).json()["date_meta"]
     assert "2026-12-03" not in client.get("/api/counts", params={"section": "events"}).json()["date_meta"]
+
+
+def test_part_b_freshest_overdue_first_and_bulk_dismiss_undo(tmp_path: Path):
+    db_path = tmp_path / "partb_overdue.db"
+    app = create_app(Settings(database_path=db_path, group_title="Part B Test"))
+    db = Database(db_path)
+    ist = ZoneInfo("Asia/Kolkata")
+    now_utc = datetime(2026, 12, 1, 10, 0, tzinfo=ist).astimezone(timezone.utc)
+
+    db.upsert_update({
+        "section": "academic", "kind": "deadline", "subject": "Old",
+        "title": "Very old overdue", "summary": "Old", "urgency": 5,
+        "due_date": "2026-11-10", "sender_name": "Prof", "primary_msg_id": 601,
+        "msg_timestamp": now_utc.isoformat(),
+    })
+    db.upsert_update({
+        "section": "academic", "kind": "deadline", "subject": "Mid",
+        "title": "Mid overdue", "summary": "Mid", "urgency": 4,
+        "due_date": "2026-11-28", "sender_name": "CR", "primary_msg_id": 602,
+        "msg_timestamp": now_utc.isoformat(),
+    })
+    db.upsert_update({
+        "section": "academic", "kind": "deadline", "subject": "Fresh",
+        "title": "Freshest overdue", "summary": "Fresh", "urgency": 5,
+        "due_date": "2026-11-30", "sender_name": "CR", "primary_msg_id": 603,
+        "msg_timestamp": now_utc.isoformat(),
+    })
+
+    items = db.list_updates(tz_name="Asia/Kolkata", now_utc=now_utc)
+    assert [it["title"] for it in items] == [
+        "Freshest overdue",
+        "Mid overdue",
+        "Very old overdue",
+    ]
+
+    # Bulk dismiss 14d+ overdue via API + Undo via restore-many
+    client = TestClient(app)
+    res = client.post("/api/updates/dismiss-old-overdue", params={"section": "academic", "days": 14}).json()
+    assert res["count"] == 1
+    assert len(res["cleared_ids"]) == 1
+
+    remaining = client.get("/api/updates", params={"section": "academic"}).json()["items"]
+    assert [r["title"] for r in remaining] == ["Freshest overdue", "Mid overdue"]
+
+    client.post("/api/updates/restore-many", json={"ids": res["cleared_ids"]})
+    restored = client.get("/api/updates", params={"section": "academic"}).json()["items"]
+    assert len(restored) == 3
+
+
+def test_part_b_personal_todo_and_manual_reorder(tmp_path: Path):
+    db_path = tmp_path / "partb_personal.db"
+    app = create_app(Settings(database_path=db_path, group_title="Personal Test"))
+    client = TestClient(app)
+
+    r1 = client.post("/api/updates/personal", json={"title": "Print Jury boards", "due_date": "2026-12-03", "due_time": "18:00"}).json()
+    r2 = client.post("/api/updates/personal", json={"title": "Buy foam board", "due_date": "2026-12-03", "due_time": "17:00"}).json()
+    assert r1["item"]["is_personal"] is True
+    assert r1["item"]["edited_by_user"] is True
+    assert r1["item"]["primary_msg_id"] < 0
+
+    # Reorder r1 before r2 within the same bucket
+    client.post("/api/updates/reorder", json={"ordered_ids": [r1["item"]["id"], r2["item"]["id"]]})
+    items = client.get("/api/updates", params={"section": "academic"}).json()["items"]
+    personal_titles = [it["title"] for it in items if it.get("is_personal")]
+    assert personal_titles == ["Print Jury boards", "Buy foam board"]

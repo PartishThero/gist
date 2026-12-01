@@ -124,7 +124,7 @@ export function MiniCalendarCard({
             const hasEvents = Boolean(meta && meta.count > 0)
 
             let cellClasses =
-              'relative h-8 w-full rounded-lg text-[12.5px] font-medium flex items-center justify-center transition-[background-color,color,border-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-[#111827] cursor-pointer active:scale-95 '
+              'relative h-8 w-full rounded-lg text-[12.5px] font-medium flex items-center justify-center transition-[background-color,color,border-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer active:scale-95 '
 
             if (isSelected) {
               cellClasses += 'bg-[#DCE6F2] border-2 border-[#111827] text-[#111827] font-semibold'
@@ -138,6 +138,12 @@ export function MiniCalendarCard({
               cellClasses += 'text-[#334155] hover:bg-[#F1F5F9]'
             }
 
+            const dotTooltip = hasEvents
+              ? `${meta.count} ${meta.count === 1 ? 'item' : 'items'} due${
+                  meta.has_urgent ? ' (includes urgent/overdue)' : ''
+                }${!cell.currentMonth ? ' · adjacent month' : ''}`
+              : undefined
+
             return (
               <button
                 key={cell.iso}
@@ -146,11 +152,12 @@ export function MiniCalendarCard({
                 aria-pressed={isSelected}
                 onClick={() => onSelectDate(isSelected ? null : cell.iso)}
                 className={cellClasses}
-                title={hasEvents ? `${meta.count} due item(s)` : undefined}
+                title={dotTooltip}
               >
                 {cell.day}
                 {hasEvents && (
                   <span
+                    title={dotTooltip}
                     className={`absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full ${
                       meta.has_urgent ? 'bg-[#D97706]' : 'bg-[#475569]'
                     }`}

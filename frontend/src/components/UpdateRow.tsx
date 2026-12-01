@@ -17,7 +17,12 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import type { PulseUpdate, UpdateKind, UpdateStatus } from '../types'
-import { formatDueChip, formatRelativeAge, getSubjectChipClass } from '../utils/grouping'
+import {
+  formatDueChip,
+  formatRelativeAge,
+  getSubjectChipClass,
+  truncateAtWordBoundary,
+} from '../utils/grouping'
 
 export interface EditFieldsPayload {
   title: string
@@ -31,6 +36,7 @@ export interface EditFieldsPayload {
 interface UpdateRowProps {
   item: PulseUpdate
   timezone: string
+  availableSubjects?: string[]
   isFocused?: boolean
   forceEditTrigger?: number
   onStatusChange: (id: number, nextStatus: UpdateStatus) => void
@@ -43,10 +49,12 @@ interface UpdateRowProps {
 }
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.23, 1, 0.32, 1]
+const ADD_NEW_SUBJECT = '__add_new__'
 
 export function UpdateRow({
   item,
   timezone,
+  availableSubjects = [],
   isFocused = false,
   forceEditTrigger = 0,
   onStatusChange,
@@ -58,6 +66,7 @@ export function UpdateRow({
   onIgnoreSuggestion,
 }: UpdateRowProps) {
   const [expanded, setExpanded] = useState(false)
+  const [showFullQuote, setShowFullQuote] = useState(false)
   const [editing, setEditing] = useState(false)
   const [savingEdit, setSavingEdit] = useState(false)
   const reduced = useReducedMotion()
@@ -67,7 +76,13 @@ export function UpdateRow({
   const [draftTime, setDraftTime] = useState(item.due_time || '')
   const [draftSection, setDraftSection] = useState(item.section)
   const [draftKind, setDraftKind] = useState<UpdateKind>(item.kind)
-  const [draftSubject, setDraftSubject] = useState(item.subject || '')
+
+  const subjectOptions = Array.from(
+    new Set([...availableSubjects, ...(item.subject ? [item.subject] : [])])
+  ).sort()
+
+  const [subjectChoice, setSubjectChoice] = useState<string>(item.subject || '')
+  const [customSubject, setCustomSubject] = useState('')
 
   useEffect(() => {
     setDraftTitle(item.title)
@@ -75,7 +90,8 @@ export function UpdateRow({
     setDraftTime(item.due_time || '')
     setDraftSection(item.section)
     setDraftKind(item.kind)
-    setDraftSubject(item.subject || '')
+    setSubjectChoice(item.subject || '')
+    setCustomSubject('')
   }, [item])
 
   useEffect(() => {
@@ -88,12 +104,17 @@ export function UpdateRow({
   const isPastOrDone = item.lifecycle === 'past' || item.status === 'done' || Boolean(item.acknowledged_at)
   const isOverdue = item.lifecycle === 'overdue'
   const isUrgent = Boolean(item.is_urgent) && !isPastOrDone
+  // No double urgency labels in Overdue or Today groups (3px amber rule + due chip carries it)
+  const showUrgentBadge = isUrgent && item.lifecycle !== 'overdue' && item.lifecycle !== 'today'
   const dueChip = formatDueChip(item, timezone)
   const latestHistory = item.history && item.history.length > 0 ? item.history[item.history.length - 1] : null
+  const quoteInfo = truncateAtWordBoundary(item.original_excerpt || '', 140)
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault()
     if (!draftTitle.trim()) return
+    const finalSubject =
+      subjectChoice === ADD_NEW_SUBJECT ? customSubject.trim() || null : subjectChoice.trim() || null
     setSavingEdit(true)
     try {
       await onEditSave(item.id, {
@@ -102,7 +123,7 @@ export function UpdateRow({
         due_time: draftTime.trim() || null,
         section: draftSection,
         kind: draftKind,
-        subject: draftSubject.trim() || null,
+        subject: finalSubject,
       })
       setEditing(false)
     } finally {
@@ -114,35 +135,34 @@ export function UpdateRow({
     <div
       data-update-id={item.id}
       className={`rounded-xl border transition-[border-color,background-color,box-shadow] duration-150 ${
-        isFocused ? 'ring-2 ring-[#111827] ring-offset-1 ring-offset-[#F8FAFC]' : ''
+        isFocused ? 'ring-2 ring-[#111827]/45 ring-offset-2 ring-offset-[#F8FAFC]' : ''
       } ${
         isUrgent
           ? 'bg-white border-[#D8E2EC] border-l-[3px] border-l-[#D97706]'
           : isPastOrDone
-            ? 'bg-[#F8FAFC] border-[#E2E8F0] opacity-80'
+            ? 'bg-[#F8FAFC] border-[#E2E8F0] opacity-85'
             : 'bg-white border-[#DCE5EE] hover:border-[#B8C7D6]'
       }`}
     >
       {/* Collapsed Row: strictly 3 zones, uniform height */}
       <div className="flex items-center gap-2 px-2.5 sm:px-3.5 py-1 min-h-[44px]">
-        {/* Zone 1: Checkbox (deadline/event) OR compact text-button "Got it" (info) with >=40px hit area */}
-        {item.kind === 'info' ? (
+        {/* Zone 1: Checked checkbox (Done/Past with tooltip "Undo"), compact "Got it" (active info), or checkbox */}
+        {item.kind === 'info' && !isPastOrDone ? (
           <button
             type="button"
-            onClick={() =>
-              isPastOrDone ? onStatusChange(item.id, 'active') : onAcknowledge(item.id)
-            }
-            aria-label={isPastOrDone ? `Undo ${item.title}` : `Got it: ${item.title}`}
-            className="shrink-0 min-h-[40px] px-1.5 -ml-1 rounded-md text-[12px] font-medium inline-flex items-center text-[#334155] hover:text-[#111827] hover:bg-[#EEF2F6] transition-colors duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#111827] cursor-pointer"
+            onClick={() => onAcknowledge(item.id)}
+            aria-label={`Got it: ${item.title}`}
+            className="shrink-0 min-h-[40px] px-1.5 -ml-1 rounded-md text-[12px] font-medium inline-flex items-center text-[#334155] hover:text-[#111827] hover:bg-[#EEF2F6] transition-colors duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
           >
-            <span>{isPastOrDone ? 'Undo' : 'Got it'}</span>
+            <span>Got it</span>
           </button>
         ) : (
           <button
             type="button"
-            aria-label={isPastOrDone ? `Mark ${item.title} active` : `Mark ${item.title} done`}
+            title={isPastOrDone ? 'Undo' : 'Mark done'}
+            aria-label={isPastOrDone ? `Undo: ${item.title}` : `Mark ${item.title} done`}
             onClick={() => onStatusChange(item.id, isPastOrDone ? 'active' : 'done')}
-            className="shrink-0 w-10 h-10 -ml-1 rounded-lg flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#111827] active:scale-90 transition-transform duration-150 cursor-pointer"
+            className="shrink-0 w-10 h-10 -ml-1 rounded-lg flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 active:scale-90 transition-transform duration-150 cursor-pointer"
           >
             <span
               className={`w-[20px] h-[20px] rounded-md border flex items-center justify-center transition-colors duration-150 ${
@@ -161,9 +181,9 @@ export function UpdateRow({
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded((prev) => !prev)}
-          className="flex-1 min-w-0 min-h-[40px] flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-left rounded-lg px-1 py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827] cursor-pointer"
+          className="flex-1 min-w-0 min-h-[40px] flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-left rounded-lg px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
         >
-          {/* Zone 2: Title + Subject Chip (body font, shown on Done rows too) + optional Paperclip / New */}
+          {/* Zone 2: Subject chip (body font, shown on Done rows too) + Title + optional Paperclip / Pin / New */}
           <div className="min-w-0 flex items-center gap-2 flex-1">
             {item.subject && (
               <span
@@ -201,7 +221,7 @@ export function UpdateRow({
             )}
           </div>
 
-          {/* Zone 3: Archive prompt (if pinned >30d) OR Single Due Chip + Urgent label */}
+          {/* Zone 3: Archive prompt + Optional Urgent label + Single Due Chip */}
           <div className="flex items-center gap-2 shrink-0">
             {item.archive_prompt && (
               <span className="rounded-md bg-[#FFFBEB] border border-[#F59E0B]/50 px-2 py-0.5 text-[12px] font-medium text-[#B45309]">
@@ -209,7 +229,7 @@ export function UpdateRow({
               </span>
             )}
 
-            {isUrgent && (
+            {showUrgentBadge && (
               <span className="inline-flex items-center gap-1 rounded-md bg-[#FFFBEB] border border-[#F59E0B]/50 px-2 py-0.5 text-[12px] font-semibold text-[#B45309]">
                 <AlertTriangle className="w-3 h-3" aria-hidden="true" />
                 Urgent
@@ -245,11 +265,10 @@ export function UpdateRow({
             initial={reduced ? { opacity: 1 } : { height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
             exit={reduced ? { opacity: 0 } : { height: 0, opacity: 0 }}
-            transition={{ duration: reduced ? 0.01 : 0.22, ease: EASE_OUT_EXPO }}
+            transition={{ duration: reduced ? 0.01 : 0.2, ease: EASE_OUT_EXPO }}
             style={{ overflow: 'hidden', transformOrigin: 'top' }}
           >
             <div className="px-4 pb-4 pt-3 border-t border-[#E6EDF4] bg-[#FAFBFD] rounded-b-xl space-y-3">
-              {/* Pinned >30d Archive prompt */}
               {item.archive_prompt && (
                 <div className="rounded-lg bg-[#FFFBEB] border border-[#FCD34D] p-3 text-[13px] text-[#92400E] flex flex-wrap items-center justify-between gap-2">
                   <span>This pinned FYI note is over 30 days old. Archive to Done &amp; Past?</span>
@@ -272,7 +291,6 @@ export function UpdateRow({
                 </div>
               )}
 
-              {/* History notice */}
               {latestHistory && (
                 <div className="flex items-center gap-2 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] px-3 py-1.5 text-[12.5px] text-[#1E40AF]">
                   <History className="w-3.5 h-3.5 shrink-0" />
@@ -280,7 +298,6 @@ export function UpdateRow({
                 </div>
               )}
 
-              {/* Suggested change for user-edited cards */}
               {item.suggested_change && (
                 <div className="rounded-lg bg-[#FFFBEB] border border-[#FCD34D] p-3 text-[13px] text-[#92400E] space-y-2">
                   <div className="flex items-center gap-1.5 font-semibold text-[#B45309]">
@@ -310,7 +327,6 @@ export function UpdateRow({
                 </div>
               )}
 
-              {/* Low-confidence warning */}
               {item.confidence < 0.7 && (
                 <div className="inline-flex items-center gap-1.5 rounded-md bg-[#FFFBEB] border border-[#FDE68A] px-2.5 py-1 text-[12px] font-medium text-[#B45309]">
                   <AlertTriangle className="w-3.5 h-3.5" />
@@ -328,7 +344,7 @@ export function UpdateRow({
                       type="text"
                       value={draftTitle}
                       onChange={(e) => setDraftTitle(e.target.value)}
-                      className="w-full rounded-lg border border-[#CBD5E1] px-2.5 py-1.5 text-[13.5px] text-[#111827] focus:outline-none focus:border-[#111827]"
+                      className="w-full rounded-lg border border-[#CBD5E1] px-2.5 py-1.5 text-[13.5px] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#111827]/45 focus:ring-offset-1"
                       required
                     />
                   </div>
@@ -359,13 +375,30 @@ export function UpdateRow({
                       <label className="block text-[12px] font-medium text-[#334155] mb-1">
                         Subject
                       </label>
-                      <input
-                        type="text"
-                        value={draftSubject}
-                        onChange={(e) => setDraftSubject(e.target.value)}
-                        placeholder="e.g. Jury"
-                        className="w-full rounded-lg border border-[#CBD5E1] px-2.5 py-1.5 text-[13px] text-[#111827]"
-                      />
+                      <select
+                        aria-label="Subject"
+                        value={subjectChoice}
+                        onChange={(e) => setSubjectChoice(e.target.value)}
+                        className="w-full rounded-lg border border-[#CBD5E1] px-2.5 py-1.5 text-[13px] text-[#111827] bg-white"
+                      >
+                        <option value="">None</option>
+                        {subjectOptions.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                        <option value={ADD_NEW_SUBJECT}>+ Add new…</option>
+                      </select>
+                      {subjectChoice === ADD_NEW_SUBJECT && (
+                        <input
+                          type="text"
+                          value={customSubject}
+                          onChange={(e) => setCustomSubject(e.target.value)}
+                          placeholder="New subject name"
+                          className="mt-1.5 w-full rounded-lg border border-[#CBD5E1] px-2.5 py-1.5 text-[13px] text-[#111827]"
+                          autoFocus
+                        />
+                      )}
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -416,7 +449,9 @@ export function UpdateRow({
                   </div>
                 </form>
               ) : (
-                <p className="text-[14px] leading-relaxed text-[#334155]">{item.summary}</p>
+                item.summary && (
+                  <p className="text-[14px] leading-relaxed text-[#334155]">{item.summary}</p>
+                )
               )}
 
               {item.attachment_name && (
@@ -429,11 +464,23 @@ export function UpdateRow({
               {item.original_excerpt && (
                 <div className="flex items-start gap-2 rounded-lg bg-white border border-[#E2E8F0] px-3 py-2 text-[12.5px] text-[#334155]">
                   <Quote className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#64748B]" />
-                  <span className="italic leading-snug">{item.original_excerpt}</span>
+                  <div className="space-y-1">
+                    <span className="italic leading-snug block">
+                      {showFullQuote ? item.original_excerpt : quoteInfo.text}
+                    </span>
+                    {quoteInfo.isTruncated && (
+                      <button
+                        type="button"
+                        onClick={() => setShowFullQuote((v) => !v)}
+                        className="text-[12px] font-medium text-[#1E40AF] hover:underline cursor-pointer"
+                      >
+                        {showFullQuote ? 'Show less' : 'Show full message'}
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
-              {/* Sender + role + message age moved cleanly into expanded view */}
               <div className="flex flex-wrap items-center gap-3 text-[12.5px] text-[#475569]">
                 <span className="inline-flex items-center gap-1.5 font-medium text-[#1E293B]">
                   <User className="w-3.5 h-3.5 text-[#64748B]" />
@@ -458,7 +505,7 @@ export function UpdateRow({
                   <button
                     type="button"
                     onClick={() => setEditing((v) => !v)}
-                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[12.5px] font-medium text-[#334155] hover:bg-[#F1F5F9] active:scale-[0.97] transition-[background-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827] cursor-pointer"
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[12.5px] font-medium text-[#334155] hover:bg-[#F1F5F9] active:scale-[0.97] transition-[background-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
                   >
                     <Pencil className="w-3.5 h-3.5" />
                     Edit
@@ -469,7 +516,7 @@ export function UpdateRow({
                     onClick={() =>
                       onStatusChange(item.id, item.status === 'pinned' ? 'active' : 'pinned')
                     }
-                    className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12.5px] font-medium active:scale-[0.97] transition-[background-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827] cursor-pointer ${
+                    className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12.5px] font-medium active:scale-[0.97] transition-[background-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer ${
                       item.status === 'pinned'
                         ? 'bg-[#EEF2F6] border-[#64748B] text-[#111827]'
                         : 'bg-white border-[#CBD5E1] text-[#334155] hover:bg-[#F1F5F9]'
@@ -482,15 +529,17 @@ export function UpdateRow({
                   <button
                     type="button"
                     onClick={() => onDismiss(item)}
-                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[12.5px] font-medium text-[#475569] hover:text-[#991B1B] hover:border-[#FECACA] hover:bg-[#FEF2F2] active:scale-[0.97] transition-[background-color,color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827] cursor-pointer"
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[12.5px] font-medium text-[#475569] hover:text-[#991B1B] hover:border-[#FECACA] hover:bg-[#FEF2F2] active:scale-[0.97] transition-[background-color,color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Dismiss
                   </button>
 
-                  <span className="font-mono text-[12px] text-[#475569] px-1">
-                    #{item.primary_msg_id}
-                  </span>
+                  {item.primary_msg_id > 0 && (
+                    <span className="font-mono text-[12px] text-[#475569] px-1">
+                      #{item.primary_msg_id}
+                    </span>
+                  )}
                 </div>
 
                 {item.telegram_link ? (
@@ -498,14 +547,18 @@ export function UpdateRow({
                     href={item.telegram_link}
                     target="_blank"
                     rel="noreferrer"
-                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-[#111827] bg-white px-3 py-1.5 text-[12.5px] font-medium text-[#111827] hover:bg-[#EEF2F6] active:scale-[0.97] transition-[background-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827]"
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-[#111827] bg-white px-3 py-1.5 text-[12.5px] font-medium text-[#111827] hover:bg-[#EEF2F6] active:scale-[0.97] transition-[background-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2"
                   >
                     Open in Telegram
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 ) : (
                   <span className="text-[12px] text-[#475569]">
-                    {item.is_demo ? 'Sample preview' : 'Deep-link unavailable'}
+                    {item.is_personal
+                      ? 'Personal todo'
+                      : item.is_demo
+                        ? 'Sample preview'
+                        : 'Deep-link unavailable'}
                   </span>
                 )}
               </div>

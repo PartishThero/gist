@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import { UpdateRow } from '../components/UpdateRow'
 import type { PulseUpdate } from '../types'
-import { formatDueChip, groupUpdatesByLifecycle } from '../utils/grouping'
+import { formatDueChip, groupUpdatesByLifecycle, truncateAtWordBoundary } from '../utils/grouping'
 import { parseUrlState, serializeUrlState } from '../utils/urlState'
 
 function makeSampleUpdate(overrides: Partial<PulseUpdate> = {}): PulseUpdate {
@@ -279,5 +279,74 @@ describe('UpdateRow Round 2 rules', () => {
     expect(screen.getByText('FYI')).toBeInTheDocument()
     expect(screen.getByText('Archive?')).toBeInTheDocument()
     expect(screen.queryByText('Urgent')).not.toBeInTheDocument()
+  })
+})
+
+describe('Part B row & quote rules', () => {
+  it('suppresses Urgent badge in Overdue/Today, shows checked Undo checkbox on Done info, and truncates quotes cleanly', () => {
+    const todayUrgent = makeSampleUpdate({
+      id: 91,
+      lifecycle: 'today',
+      is_urgent: true,
+      due_date: '2026-12-01',
+      original_excerpt:
+        'This is a very long college group announcement explaining all of the jury panel timings, studio room allocations, and printed A3 board submission guidelines for every student.',
+    })
+    const { rerender } = render(
+      <UpdateRow
+        item={todayUrgent}
+        timezone="Asia/Kolkata"
+        availableSubjects={['Jury', 'DBMS']}
+        onStatusChange={() => {}}
+        onAcknowledge={() => {}}
+        onKeepPinned={() => {}}
+        onDismiss={() => {}}
+        onEditSave={async () => {}}
+        onAcceptSuggestion={() => {}}
+        onIgnoreSuggestion={() => {}}
+      />
+    )
+
+    // No double label ("Urgent" + "Today")
+    expect(screen.queryByText('Urgent')).not.toBeInTheDocument()
+    expect(screen.getByText('Today 2pm')).toBeInTheDocument()
+
+    // Expand and verify word-boundary quote truncation + Show full message
+    fireEvent.click(screen.getByText('Design Jury Submission'))
+    expect(screen.getByText('Show full message')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Show full message'))
+    expect(screen.getByText('Show less')).toBeInTheDocument()
+
+    // Done info item shows checked checkbox with tooltip "Undo" (not an "Undo" text button)
+    const doneInfo = makeSampleUpdate({
+      id: 92,
+      kind: 'info',
+      status: 'done',
+      lifecycle: 'past',
+      acknowledged_at: '2026-12-01T06:00:00Z',
+      subject: 'Notes',
+      is_urgent: false,
+    })
+    rerender(
+      <UpdateRow
+        item={doneInfo}
+        timezone="Asia/Kolkata"
+        availableSubjects={['Jury', 'Notes']}
+        onStatusChange={() => {}}
+        onAcknowledge={() => {}}
+        onKeepPinned={() => {}}
+        onDismiss={() => {}}
+        onEditSave={async () => {}}
+        onAcceptSuggestion={() => {}}
+        onIgnoreSuggestion={() => {}}
+      />
+    )
+    expect(screen.getByTitle('Undo')).toBeInTheDocument()
+    expect(screen.queryByText('Undo')).not.toBeInTheDocument()
+
+    // truncateAtWordBoundary splits on word boundary
+    const t = truncateAtWordBoundary('one two three four five', 12)
+    expect(t.isTruncated).toBe(true)
+    expect(t.text).toBe('one two…')
   })
 })

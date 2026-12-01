@@ -125,6 +125,7 @@ export default function App() {
     past: 0,
     urgent: 0,
     overdue: 0,
+    old_overdue_count: 0,
     due_today: 0,
     undated: 0,
     new_since_last_visit: 0,
@@ -419,6 +420,24 @@ export default function App() {
     }
   }
 
+  async function handleDismissOldOverdue() {
+    const params = section !== 'all' ? `?section=${section}&days=14` : '?days=14'
+    const res = await fetch(`/api/updates/dismiss-old-overdue${params}`, { method: 'POST' })
+    if (!res.ok) return
+    const data = await res.json()
+    await fetchData()
+    if (data.count > 0 && Array.isArray(data.cleared_ids)) {
+      showToast(`Dismissed ${data.count} old overdue items (14d+)`, async () => {
+        await fetch('/api/updates/restore-many', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: data.cleared_ids }),
+        })
+        fetchData()
+      })
+    }
+  }
+
   async function handleSyncNow() {
     setSyncing(true)
     try {
@@ -522,14 +541,19 @@ export default function App() {
         {SECTION_META.map((item) => {
           const Icon = item.icon
           const active = section === item.key
-          const countVal = counts[item.key]
+          const totalVal = counts[item.key]
+          const visibleInView = updates.filter((u) => u.lifecycle !== 'past').length
+          const badgeText =
+            active && (hasAnyActiveFilter || filters.scope === 'focused') && visibleInView !== totalVal
+              ? `${visibleInView} of ${totalVal}`
+              : null
           return (
             <button
               key={item.key}
               type="button"
               onClick={() => setSection(item.key)}
               aria-current={active ? 'page' : undefined}
-              className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-xl text-[13.5px] font-medium transition-[background-color,border-color,color] duration-150 focus-visible:outline-2 focus-visible:outline-[#111827] cursor-pointer ${
+              className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-xl text-[13.5px] font-medium transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer ${
                 active
                   ? 'bg-white border border-[#DCE5EE] border-l-[3px] border-l-[#111827] text-[#111827] shadow-[0_4px_14px_-6px_rgba(15,23,42,0.08)]'
                   : 'border border-transparent text-[#334155] hover:bg-white/70 hover:text-[#111827]'
@@ -546,7 +570,7 @@ export default function App() {
                     active ? 'bg-[#E5EDF5] text-[#111827] font-semibold' : 'bg-[#E9EFF6] text-[#475569]'
                   }`}
                 >
-                  <CountUp value={countVal} />
+                  {badgeText ?? <CountUp value={totalVal} />}
                 </span>
                 {active && <ChevronRight className="w-3.5 h-3.5 text-[#475569]" aria-hidden="true" />}
               </span>
@@ -874,6 +898,17 @@ export default function App() {
                         </span>
                       </button>
 
+                      {group.key === 'overdue' && counts.old_overdue_count > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleDismissOldOverdue}
+                          className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[12px] font-medium text-[#475569] hover:text-[#991B1B] hover:border-[#FECACA] hover:bg-[#FEF2F2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Dismiss old overdue (14d+)
+                        </button>
+                      )}
+
                       {group.key === 'past' && isOpen && (
                         <button
                           type="button"
@@ -897,6 +932,7 @@ export default function App() {
                             <UpdateRow
                               item={item}
                               timezone={timezone}
+                              availableSubjects={counts.subjects}
                               isFocused={
                                 focusedIndex >= 0 && flatVisibleItems[focusedIndex]?.id === item.id
                               }

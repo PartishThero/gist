@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS updates (
     telegram_link TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'done', 'pinned')),
     is_demo INTEGER NOT NULL DEFAULT 0,
+    is_personal INTEGER NOT NULL DEFAULT 0,
+    manual_order INTEGER,
     dismissed_at TEXT,
     edited_by_user INTEGER NOT NULL DEFAULT 0,
     acknowledged_at TEXT,
@@ -84,6 +86,8 @@ MIGRATION_COLUMNS: list[tuple[str, str]] = [
     ("snoozed_until", "TEXT"),
     ("history", "TEXT NOT NULL DEFAULT '[]'"),
     ("suggested_change", "TEXT"),
+    ("is_personal", "INTEGER NOT NULL DEFAULT 0"),
+    ("manual_order", "INTEGER"),
 ]
 
 LIFECYCLE_ORDER: dict[str, int] = {
@@ -345,18 +349,22 @@ class Database:
                     for col, ddl in missing:
                         conn.execute(f"ALTER TABLE updates ADD COLUMN {col} {ddl}")
 
-                    conn.execute(
-                        "UPDATE updates SET due_date = event_date WHERE due_date IS NULL AND event_date IS NOT NULL"
-                    )
-                    conn.execute(
-                        "UPDATE updates SET first_seen_at = created_at WHERE first_seen_at IS NULL"
-                    )
-                    legacy_rows = conn.execute("SELECT id, section, tag, due_date FROM updates").fetchall()
-                    for lr in legacy_rows:
+                    missing_names = {col for col, _ in missing}
+                    if "due_date" in missing_names:
                         conn.execute(
-                            "UPDATE updates SET kind = ? WHERE id = ?",
-                            (_infer_legacy_kind(lr["section"], lr["tag"], lr["due_date"]), lr["id"]),
+                            "UPDATE updates SET due_date = event_date WHERE due_date IS NULL AND event_date IS NOT NULL"
                         )
+                    if "first_seen_at" in missing_names:
+                        conn.execute(
+                            "UPDATE updates SET first_seen_at = created_at WHERE first_seen_at IS NULL"
+                        )
+                    if "kind" in missing_names:
+                        legacy_rows = conn.execute("SELECT id, section, tag, due_date FROM updates").fetchall()
+                        for lr in legacy_rows:
+                            conn.execute(
+                                "UPDATE updates SET kind = ? WHERE id = ?",
+                                (_infer_legacy_kind(lr["section"], lr["tag"], lr["due_date"]), lr["id"]),
+                            )
 
                 conn.executescript(
                     """
@@ -848,17 +856,51 @@ class Database:
                 d["is_new"] = False
             enriched.append(d)
 
-        enriched.sort(
-            key=lambda it: (
-                0 if it["lifecycle"] != "past" else 1,
-                LIFECYCLE_ORDER.get(it["lifecycle"], 5),
-                0 if it["status"] == "pinned" else 1,
-                it.get("due_date") or "9999-12-31",
-                it.get("due_time") or "23:59",
+        def _sort_key(it: dict[str, Any]) -> tuple:
+            lc = it["lifecycle"]
+            pinned_rank = 0 if it["status"] == "pinned" else 1
+            manual = it.get("manual_order")
+            manual_rank = (0, int(manual)) if manual is not None else (1, 0)
+
+            if lc == "overdue":
+                # Freshest overdue first: reverse due_date / due_time descending
+                dd = it.get("due_date") or "0000-01-01"
+                dt_str = it.get("due_time") or "00:00"
+                try:
+                    d_ord = -date.fromisoformat(dd).toordinal()
+                except ValueError:
+                    d_ord = 0
+                try:
+                    hh, mm = [int(p) for p in dt_str.split(":")]
+                    t_min = -(hh * 60 + mm)
+                except Exception:
+                    t_min = 0
+                date_key: tuple = (d_ord, t_min)
+            else:
+                dd = it.get("due_date") or "9999-12-31"
+                dt_str = it.get("due_time") or "23:59"
+                try:
+                    d_ord = date.fromisoformat(dd).toordinal()
+                except ValueError:
+                    d_ord = 9999999
+                try:
+                    hh, mm = [int(p) for p in dt_str.split(":")]
+                    t_min = hh * 60 + mm
+                except Exception:
+                    t_min = 23 * 60 + 59
+                date_key = (d_ord, t_min)
+
+            return (
+                0 if lc != "past" else 1,
+                LIFECYCLE_ORDER.get(lc, 5),
+                pinned_rank,
+                manual_rank,
+                date_key,
                 -int(it.get("effective_urgency", it.get("urgency", 3))),
                 -parse_dt_utc(it.get("msg_timestamp")).timestamp(),
             )
-        )
+
+        enriched.sort(key=_sort_key)
         return enriched
 
     def get_counts(
@@ -884,6 +926,7 @@ class Database:
             "past": 0,
             "urgent": 0,
             "overdue": 0,
+            "old_overdue_count": 0,
             "due_today": 0,
             "undated": 0,
             "new_since_last_visit": 0,
@@ -898,6 +941,9 @@ class Database:
         senders_set: set[str] = set()
         date_meta: dict[str, dict[str, Any]] = {}
         target_sec = section if section and section != "all" else None
+
+        tz = ZoneInfo(tz_name)
+        today_tz = (now_utc or datetime.now(timezone.utc)).astimezone(tz).date()
 
         for it in all_items:
             lc = it["lifecycle"]
@@ -923,6 +969,12 @@ class Database:
                 counts["urgent"] += 1
             if lc == "overdue":
                 counts["overdue"] += 1
+                if it.get("due_date"):
+                    try:
+                        if (today_tz - date.fromisoformat(it["due_date"])).days >= 14:
+                            counts["old_overdue_count"] += 1
+                    except ValueError:
+                        pass
             elif lc == "today":
                 counts["due_today"] += 1
             elif lc == "undated":
@@ -1030,6 +1082,91 @@ class Database:
                 [now_iso, *past_ids],
             )
         return past_ids
+
+    def dismiss_old_overdue(
+        self,
+        section: str | None = None,
+        min_days: int = 14,
+        tz_name: str = "Asia/Kolkata",
+        now_utc: datetime | None = None,
+        info_archive_days: int = 7,
+    ) -> list[int]:
+        """Soft-delete overdue items >= min_days old, returning their IDs for Undo."""
+        tz = ZoneInfo(tz_name)
+        today_tz = (now_utc or datetime.now(timezone.utc)).astimezone(tz).date()
+        all_items = self.list_updates(
+            section=section,
+            include_past=False,
+            tz_name=tz_name,
+            now_utc=now_utc,
+            info_archive_days=info_archive_days,
+        )
+        old_ids: list[int] = []
+        for it in all_items:
+            if it["lifecycle"] == "overdue" and it.get("due_date"):
+                try:
+                    if (today_tz - date.fromisoformat(it["due_date"])).days >= min_days:
+                        old_ids.append(it["id"])
+                except ValueError:
+                    pass
+        if not old_ids:
+            return []
+        now_iso = datetime.now(timezone.utc).isoformat()
+        placeholders = ",".join("?" for _ in old_ids)
+        with self.connect() as conn:
+            conn.execute(
+                f"UPDATE updates SET dismissed_at = ? WHERE id IN ({placeholders})",
+                [now_iso, *old_ids],
+            )
+        return old_ids
+
+    def create_personal_todo(
+        self,
+        title: str,
+        due_date: str | None = None,
+        due_time: str | None = None,
+        section: str = "academic",
+        subject: str | None = "Personal",
+    ) -> dict[str, Any]:
+        """Create a user-owned personal todo (never overwritten or removed by Telegram sync)."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self.connect() as conn:
+            min_row = conn.execute("SELECT MIN(primary_msg_id) as m FROM updates").fetchone()
+            min_val = int(min_row["m"]) if min_row and min_row["m"] is not None else 0
+            next_local_id = min(0, min_val) - 1
+            cur = conn.execute(
+                """
+                INSERT INTO updates (
+                    section, tag, kind, subject, title, summary, urgency,
+                    event_date, due_date, due_time, confidence, supersedes_id,
+                    sender_name, sender_role, primary_msg_id, source_msg_ids,
+                    attachment_name, original_excerpt, telegram_link,
+                    status, is_demo, is_personal, manual_order, dismissed_at,
+                    edited_by_user, acknowledged_at, first_seen_at, last_seen_at,
+                    snoozed_until, history, suggested_change, msg_timestamp, created_at
+                ) VALUES (?, 'TODO', 'deadline', ?, ?, '', 3, ?, ?, ?, 1.0, NULL, 'You', 'Personal', ?, '[]', '', '', '', 'active', 0, 1, NULL, NULL, 1, NULL, ?, NULL, NULL, '[]', NULL, ?, ?)
+                """,
+                (
+                    section,
+                    subject or "Personal",
+                    title.strip(),
+                    due_date,
+                    due_date,
+                    due_time,
+                    next_local_id,
+                    now_iso,
+                    now_iso,
+                    now_iso,
+                ),
+            )
+            row = conn.execute("SELECT * FROM updates WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return self._row_to_dict(row)
+
+    def reorder_bucket(self, ordered_ids: list[int]) -> int:
+        with self.connect() as conn:
+            for idx, uid in enumerate(ordered_ids):
+                conn.execute("UPDATE updates SET manual_order = ? WHERE id = ?", (idx, uid))
+            return len(ordered_ids)
 
     def restore_many(self, ids: list[int]) -> int:
         if not ids:
@@ -1251,6 +1388,7 @@ class Database:
                 d[json_key] = fallback
 
         d["is_demo"] = bool(d.get("is_demo", 0))
+        d["is_personal"] = bool(d.get("is_personal", 0))
         d["edited_by_user"] = bool(d.get("edited_by_user", 0))
         d["due_date"] = d.get("due_date") or d.get("event_date")
         d["event_date"] = d["due_date"]

@@ -63,6 +63,8 @@ export interface PulseUpdate {
   telegram_link: string
   status: UpdateStatus
   is_demo: boolean
+  is_personal?: boolean
+  manual_order?: number | null
   edited_by_user: boolean
   acknowledged_at: string | null
   dismissed_at: string | null
@@ -88,6 +90,7 @@ export interface SectionCounts {
   past: number
   urgent: number
   overdue: number
+  old_overdue_count: number
   due_today: number
   undated: number
   new_since_last_visit: number

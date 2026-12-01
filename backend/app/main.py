@@ -38,6 +38,18 @@ class RestoreManyPayload(BaseModel):
     ids: list[int] = Field(min_length=1)
 
 
+class PersonalTodoPayload(BaseModel):
+    title: str = Field(min_length=1, max_length=240)
+    due_date: str | None = None
+    due_time: str | None = None
+    section: Literal["academic", "events", "lost_found"] = "academic"
+    subject: str | None = "Personal"
+
+
+class ReorderPayload(BaseModel):
+    ordered_ids: list[int] = Field(min_length=1)
+
+
 class TestBatchMessage(BaseModel):
     sender_name: str = "Class Member"
     sender_role: str = ""
@@ -236,6 +248,37 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             info_archive_days=settings.info_archive_days,
         )
         return {"ok": True, "cleared_ids": cleared_ids, "count": len(cleared_ids)}
+
+    @app.post("/api/updates/dismiss-old-overdue")
+    def dismiss_old_overdue_updates(
+        section: str | None = Query(default=None),
+        days: int = Query(default=14, ge=1, le=365),
+    ) -> dict:
+        cleared_ids = db.dismiss_old_overdue(
+            section=section,
+            min_days=days,
+            tz_name=settings.timezone,
+            info_archive_days=settings.info_archive_days,
+        )
+        return {"ok": True, "cleared_ids": cleared_ids, "count": len(cleared_ids)}
+
+    @app.post("/api/updates/personal")
+    def create_personal_todo(payload: PersonalTodoPayload) -> dict:
+        item = db.create_personal_todo(
+            title=payload.title,
+            due_date=payload.due_date,
+            due_time=payload.due_time,
+            section=payload.section,
+            subject=payload.subject,
+        )
+        # Re-read via list_updates so lifecycle/urgency fields are populated consistently
+        enriched = [it for it in db.list_updates(include_past=True, tz_name=settings.timezone, info_archive_days=settings.info_archive_days) if it["id"] == item["id"]]
+        return {"ok": True, "item": enriched[0] if enriched else item}
+
+    @app.post("/api/updates/reorder")
+    def reorder_updates(payload: ReorderPayload) -> dict:
+        updated = db.reorder_bucket(payload.ordered_ids)
+        return {"ok": True, "updated": updated}
 
     @app.post("/api/updates/restore-many")
     def restore_many_updates(payload: RestoreManyPayload) -> dict:
