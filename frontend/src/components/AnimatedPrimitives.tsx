@@ -20,6 +20,7 @@ export function AnimatedRow({ children, index, animateOnMount }: AnimatedRowProp
 
   return (
     <motion.div
+      className="w-full min-w-0"
       initial={shouldAnimate ? { opacity: 0, y: 6 } : false}
       animate={{ opacity: 1, y: 0 }}
       transition={{

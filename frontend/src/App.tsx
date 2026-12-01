@@ -1,14 +1,19 @@
 import {
   AlertTriangle,
+  ArrowRight,
   BookOpen,
   Calendar,
   CalendarDays,
+  CalendarRange,
   ChevronDown,
   ChevronRight,
   Layers,
+  Maximize2,
+  Minimize2,
   PackageSearch,
   RefreshCw,
   RotateCcw,
+  Search,
   Settings,
   Trash2,
 } from 'lucide-react'
@@ -16,8 +21,10 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnalogClockCard } from './components/AnalogClockCard'
 import { AnimatedRow, CountUp } from './components/AnimatedPrimitives'
+import { CommandPalette } from './components/CommandPalette'
 import { FilterBar, type FilterState } from './components/FilterBar'
 import { MiniCalendarCard } from './components/MiniCalendarCard'
+import { QuickAddInput } from './components/QuickAddInput'
 import { SettingsDrawer } from './components/SettingsDrawer'
 import { TodaySummaryCard } from './components/TodaySummaryCard'
 import { UpdateRow, type EditFieldsPayload } from './components/UpdateRow'
@@ -142,9 +149,12 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null)
 
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [focusMode, setFocusMode] = useState(false)
   const [mobilePlannerOpen, setMobilePlannerOpen] = useState(false)
   const [developerMode, setDeveloperMode] = useState<boolean>(() => loadJsonStorage(DEV_MODE_KEY, false))
-  const [showAnalogClock, setShowAnalogClock] = useState<boolean>(() => loadJsonStorage(CLOCK_PREF_KEY, false))
+  // Analog clock default ON matching reference
+  const [showAnalogClock, setShowAnalogClock] = useState<boolean>(() => loadJsonStorage(CLOCK_PREF_KEY, true))
 
   const [collapsePrefs, setCollapsePrefs] = useState<Partial<Record<LifecycleBucket, boolean>>>(() =>
     loadJsonStorage(COLLAPSE_STORAGE_KEY, {})
@@ -152,6 +162,7 @@ export default function App() {
   const [expandedCaps, setExpandedCaps] = useState<Partial<Record<LifecycleBucket, boolean>>>({})
 
   const [focusedIndex, setFocusedIndex] = useState<number>(-1)
+  const [draggingId, setDraggingId] = useState<number | null>(null)
   const [editTrigger, setEditTrigger] = useState(0)
 
   const initialMountAnimDoneRef = useRef(false)
@@ -165,7 +176,6 @@ export default function App() {
     }, 6000)
   }, [])
 
-  // Sync URL query string when section or filters change
   useEffect(() => {
     const qs = serializeUrlState({ section, filters })
     const nextUrl = `${window.location.pathname}${qs}`
@@ -215,7 +225,6 @@ export default function App() {
     fetchData()
   }, [fetchData])
 
-  // Mark updates seen after initial load so "New" highlights clear on next visit
   useEffect(() => {
     const t = window.setTimeout(() => {
       fetch('/api/seen', { method: 'POST' }).catch(() => {})
@@ -223,7 +232,6 @@ export default function App() {
     return () => window.clearTimeout(t)
   }, [])
 
-  // Refetch on window focus & at local midnight so overnight tabs never go stale
   useEffect(() => {
     const onFocus = () => fetchData()
     window.addEventListener('focus', onFocus)
@@ -257,7 +265,7 @@ export default function App() {
   }
 
   function toggleGroupOpen(key: LifecycleBucket, currentOpen: boolean) {
-    if (key === 'overdue') return // Overdue stays always expanded
+    if (key === 'overdue') return
     const next = { ...collapsePrefs, [key]: !currentOpen }
     setCollapsePrefs(next)
     localStorage.setItem(COLLAPSE_STORAGE_KEY, JSON.stringify(next))
@@ -272,13 +280,15 @@ export default function App() {
     Boolean(filters.sender) ||
     Boolean(filters.selectedDate)
 
-  const grouped = useMemo(
-    () =>
-      groupUpdatesByLifecycle(updates, {
-        focusedOnly: filters.scope === 'focused' && !hasAnyActiveFilter,
-      }),
-    [updates, filters.scope, hasAnyActiveFilter]
-  )
+  const grouped = useMemo(() => {
+    const base = groupUpdatesByLifecycle(updates, {
+      focusedOnly: filters.scope === 'focused' && !hasAnyActiveFilter,
+    })
+    if (focusMode) {
+      return base.filter((g) => g.key === 'overdue' || g.key === 'today')
+    }
+    return base
+  }, [updates, filters.scope, hasAnyActiveFilter, focusMode])
 
   const flatVisibleItems = useMemo(() => {
     const list: PulseUpdate[] = []
@@ -402,6 +412,53 @@ export default function App() {
     }
   }
 
+  async function handleAddPersonalTodo(payload: {
+    title: string
+    due_date: string | null
+    due_time: string | null
+  }) {
+    const targetSec = section === 'all' ? 'academic' : section
+    const res = await fetch('/api/updates/personal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...payload,
+        section: targetSec,
+        subject: 'Personal',
+      }),
+    })
+    if (!res.ok) {
+      showToast('Could not add todo')
+      return
+    }
+    showToast('Personal todo added')
+    await fetchData()
+  }
+
+  async function handleReorderBucket(bucketItems: PulseUpdate[], fromId: number, toId: number) {
+    if (fromId === toId) return
+    const fromIdx = bucketItems.findIndex((i) => i.id === fromId)
+    const toIdx = bucketItems.findIndex((i) => i.id === toId)
+    if (fromIdx === -1 || toIdx === -1) return
+
+    const reordered = [...bucketItems]
+    const [moved] = reordered.splice(fromIdx, 1)
+    reordered.splice(toIdx, 0, moved)
+
+    const orderedIds = reordered.map((i) => i.id)
+    setUpdates((prev) => {
+      const orderMap = new Map(orderedIds.map((id, idx) => [id, idx]))
+      return prev.map((u) => (orderMap.has(u.id) ? { ...u, manual_order: orderMap.get(u.id)! } : u))
+    })
+
+    await fetch('/api/updates/reorder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ordered_ids: orderedIds }),
+    })
+    fetchData()
+  }
+
   async function handleClearPast() {
     const params = section !== 'all' ? `?section=${section}` : ''
     const res = await fetch(`/api/updates/clear-past${params}`, { method: 'POST' })
@@ -438,7 +495,7 @@ export default function App() {
     }
   }
 
-  async function handleSyncNow() {
+  const handleSyncNow = useCallback(async () => {
     setSyncing(true)
     try {
       const res = await fetch('/api/sync', { method: 'POST' })
@@ -457,7 +514,7 @@ export default function App() {
     } finally {
       setSyncing(false)
     }
-  }
+  }, [fetchData, showToast])
 
   async function handleClearSample() {
     const res = await fetch('/api/demo/clear', { method: 'DELETE' })
@@ -467,9 +524,15 @@ export default function App() {
     }
   }
 
-  // Keyboard shortcuts: / search, j/k navigate, Enter/Space expand, x done/ack, e edit
+  // Keyboard shortcuts: Cmd/Ctrl+K palette, / search, j/k navigate, Enter/Space expand, x done/ack, e edit
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPaletteOpen((v) => !v)
+        return
+      }
+
       const tag = (document.activeElement as HTMLElement | null)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
         if (e.key === 'Escape') (document.activeElement as HTMLElement).blur()
@@ -527,64 +590,81 @@ export default function App() {
           </span>
         </div>
         {!statusInfo?.has_real_data && (
-          <span className="rounded bg-[#E2E8F0] px-1.5 py-0.5 font-mono text-[12px] text-[#334155]">
+          <span className="rounded-md bg-[#E2E8F0] px-1.5 py-0.5 font-mono text-[12px] text-[#334155]">
             Demo
           </span>
         )}
       </div>
 
-      {/* Single Primary Section Nav (>=900px) */}
-      <nav aria-label="Dashboard sections" className="hidden min-[900px]:block space-y-1">
-        <div className="text-[12px] font-mono font-medium text-[#475569] px-1 mb-1.5">
-          Sections
-        </div>
-        {SECTION_META.map((item) => {
-          const Icon = item.icon
-          const active = section === item.key
-          const totalVal = counts[item.key]
-          const visibleInView = updates.filter((u) => u.lifecycle !== 'past').length
-          const badgeText =
-            active && (hasAnyActiveFilter || filters.scope === 'focused') && visibleInView !== totalVal
-              ? `${visibleInView} of ${totalVal}`
-              : null
-          return (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => setSection(item.key)}
-              aria-current={active ? 'page' : undefined}
-              className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-xl text-[13.5px] font-medium transition-[background-color,border-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer ${
-                active
-                  ? 'bg-white border border-[#DCE5EE] border-l-[3px] border-l-[#111827] text-[#111827] shadow-[0_4px_14px_-6px_rgba(15,23,42,0.08)]'
-                  : 'border border-transparent text-[#334155] hover:bg-white/70 hover:text-[#111827]'
-              }`}
-            >
-              <span className="flex items-center gap-2.5 truncate">
-                <Icon className="w-4 h-4 shrink-0 text-[#475569]" aria-hidden="true" />
-                <span className="truncate">{item.label}</span>
-              </span>
-
-              <span className="flex items-center gap-1.5 shrink-0">
-                <span
-                  className={`min-w-[24px] h-[22px] px-1.5 rounded-md font-mono text-[12px] flex items-center justify-center ${
-                    active ? 'bg-[#E5EDF5] text-[#111827] font-semibold' : 'bg-[#E9EFF6] text-[#475569]'
-                  }`}
-                >
-                  {badgeText ?? <CountUp value={totalVal} />}
+      {/* Single Section Nav inside Planner Column */}
+      <div>
+        <h2 className="text-[20px] font-semibold tracking-tight text-[#111827] mb-2.5">
+          Planner
+        </h2>
+        <nav aria-label="Dashboard sections" className="space-y-1">
+          {SECTION_META.map((item) => {
+            const Icon = item.icon
+            const active = section === item.key
+            const totalVal = counts[item.key]
+            const visibleInView = updates.filter((u) => u.lifecycle !== 'past').length
+            const badgeText =
+              active && (hasAnyActiveFilter || filters.scope === 'focused') && visibleInView !== totalVal
+                ? `${visibleInView} of ${totalVal}`
+                : null
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setSection(item.key)}
+                aria-current={active ? 'page' : undefined}
+                className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-xl text-[13.5px] font-medium transition-[background-color,border-color,color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer ${
+                  active
+                    ? 'glass-card text-[#111827]'
+                    : 'border border-transparent text-[#334155] hover:bg-white/60 hover:text-[#111827]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 truncate">
+                  <Icon className="w-4 h-4 shrink-0 text-[#475569]" aria-hidden="true" />
+                  <span className="truncate">{item.label}</span>
                 </span>
-                {active && <ChevronRight className="w-3.5 h-3.5 text-[#475569]" aria-hidden="true" />}
-              </span>
-            </button>
-          )
-        })}
-      </nav>
 
-      {/* Today Summary Card (or optional Analog Clock via Settings) */}
+                <span className="flex items-center gap-1.5 shrink-0">
+                  <span
+                    className={`min-w-[24px] h-[22px] px-1.5 rounded-md font-mono text-[12px] flex items-center justify-center ${
+                      active ? 'bg-[#E5EDF5] text-[#111827] font-semibold' : 'bg-[#E9EFF6] text-[#475569]'
+                    }`}
+                  >
+                    {badgeText ?? <CountUp value={totalVal} />}
+                  </span>
+                  {active && <ChevronRight className="w-3.5 h-3.5 text-[#475569]" aria-hidden="true" />}
+                </span>
+              </button>
+            )
+          })}
+        </nav>
+      </div>
+
+      {/* Today Analog Clock Card (default) or Compact Summary */}
       {showAnalogClock ? (
         <AnalogClockCard
+          timezone={timezone}
+          overdueCount={counts.overdue}
+          dueTodayCount={counts.due_today}
           urgentCount={counts.urgent}
-          onShowUrgent={() => {
+          onFilterOverdue={() => {
             setSection('academic')
+            updateFilters({ scope: 'focused', selectedDate: null, urgentOnly: false })
+          }}
+          onFilterToday={() => {
+            const todayIso = new Intl.DateTimeFormat('en-CA', {
+              timeZone: timezone,
+              year: 'numeric',
+              month: '2-digit',
+              day: '2-digit',
+            }).format(new Date())
+            updateFilters({ selectedDate: todayIso })
+          }}
+          onFilterUrgent={() => {
             updateFilters({ urgentOnly: true })
           }}
         />
@@ -625,52 +705,114 @@ export default function App() {
   )
 
   return (
-    <div className="min-h-screen bg-[#E4EDF5] p-2 sm:p-4 lg:p-6 pb-20 min-[900px]:pb-6 flex items-stretch justify-center">
-      {/* Fluid max-width container */}
-      <div className="w-full max-w-7xl rounded-[22px] bg-[#F3F7FB] border border-[#D8E2EC] shadow-[0_24px_60px_-15px_rgba(15,23,42,0.08)] p-2.5 sm:p-4 flex flex-col min-[900px]:flex-row gap-4">
-        {/* Desktop Planner Sidebar (>=900px) */}
-        <aside className="hidden min-[900px]:flex w-[300px] shrink-0 flex-col px-1.5 py-1">
-          {plannerPanel}
-        </aside>
+    <div className="min-h-screen w-full overflow-x-hidden p-2 sm:p-4 lg:p-6 pb-20 min-[900px]:pb-6 block min-[900px]:flex min-[900px]:items-stretch min-[900px]:justify-center">
+      {/* Main Glass Shell */}
+      <div className="w-full max-w-7xl mx-auto min-w-0 overflow-hidden rounded-[24px] glass-shell p-2.5 sm:p-4 flex flex-col min-[900px]:flex-row gap-4">
+        {/* Slim 62px Utility Icon Rail (>=900px) — no duplicate section nav */}
+        <aside
+          aria-label="Workspace utilities"
+          className="hidden min-[900px]:flex flex-col items-center justify-between w-[62px] shrink-0 rounded-[20px] glass-card py-3 min-[900px]:sticky min-[900px]:top-6 min-[900px]:h-[calc(100vh-3rem)]"
+        >
+          <div className="flex flex-col items-center gap-2.5">
+            <button
+              type="button"
+              title="Planner view"
+              aria-label="Planner view"
+              onClick={() => setFocusMode(false)}
+              className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer ${
+                !focusMode
+                  ? 'bg-[#111827] text-white shadow-xs'
+                  : 'text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827]'
+              }`}
+            >
+              <CalendarRange className="w-[18px] h-[18px]" />
+            </button>
 
-        {/* Mobile (<900px) Collapsible Top Sheet */}
-        <div className="min-[900px]:hidden">
+            <button
+              type="button"
+              title="Sync Telegram group now"
+              aria-label="Sync Telegram group now"
+              onClick={handleSyncNow}
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
+            >
+              <RefreshCw className={`w-[18px] h-[18px] ${syncing ? 'animate-spin' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              title="Quick search (⌘K)"
+              aria-label="Open quick search"
+              onClick={() => setPaletteOpen(true)}
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
+            >
+              <Search className="w-[18px] h-[18px]" />
+            </button>
+          </div>
+
           <button
             type="button"
-            aria-expanded={mobilePlannerOpen}
-            onClick={() => setMobilePlannerOpen((v) => !v)}
-            className="w-full min-h-[44px] rounded-xl bg-white border border-[#DCE5EE] px-3.5 py-2 flex items-center justify-between text-[13.5px] font-medium text-[#111827] cursor-pointer"
+            title="Settings"
+            aria-label="Open settings"
+            onClick={() => setSettingsOpen(true)}
+            className="w-10 h-10 rounded-xl flex items-center justify-center text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
           >
-            <span className="inline-flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-[#475569]" />
-              <span>
-                {statusInfo?.group_title || "Batch '26"} · {counts.overdue} overdue · {counts.due_today} today
-              </span>
-            </span>
-            <ChevronDown
-              className={`w-4 h-4 text-[#475569] transition-transform ${
-                mobilePlannerOpen ? 'rotate-180' : ''
-              }`}
-            />
+            <Settings className="w-[18px] h-[18px]" />
           </button>
+        </aside>
 
-          {mobilePlannerOpen && (
-            <div className="mt-2 rounded-2xl bg-[#F3F7FB] border border-[#DCE5EE] p-3">
-              {plannerPanel}
-            </div>
-          )}
-        </div>
+        {/* Desktop Planner Sidebar (>=900px, hidden in Focus mode) */}
+        {!focusMode && (
+          <aside className="hidden min-[900px]:flex w-[300px] shrink-0 flex-col px-1 py-1">
+            {plannerPanel}
+          </aside>
+        )}
 
-        {/* Main Workspace */}
-        <main className="flex-1 min-w-0 rounded-2xl bg-[#F8FAFC] border border-[#DCE5EE] p-3.5 sm:p-5 flex flex-col">
-          {/* Header Row with Status Line, Sync Now, and Settings Gear */}
-          <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E6EDF4]">
+        {/* Mobile (<900px) Collapsible Top Sheet */}
+        {!focusMode && (
+          <div className="min-[900px]:hidden">
+            <button
+              type="button"
+              aria-expanded={mobilePlannerOpen}
+              onClick={() => setMobilePlannerOpen((v) => !v)}
+              className="w-full min-h-[44px] rounded-xl glass-card px-3.5 py-2 flex items-center justify-between text-[13.5px] font-medium text-[#111827] cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-[#475569]" />
+                <span>
+                  {statusInfo?.group_title || "Batch '26"} · {counts.overdue} overdue · {counts.due_today} today
+                </span>
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 text-[#475569] transition-transform ${
+                  mobilePlannerOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {mobilePlannerOpen && (
+              <div className="mt-2 rounded-[20px] glass-panel p-3">
+                {plannerPanel}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Main Frosted Workspace */}
+        <main className="flex-1 w-full min-w-0 overflow-hidden rounded-[24px] glass-panel p-3.5 sm:p-6 flex flex-col">
+          {/* Header Row */}
+          <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E2E8F0]">
             <div>
-              <h1 className="text-[20px] font-semibold tracking-tight text-[#111827]">
-                {currentMeta.label}
-              </h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-[20px] font-semibold tracking-tight text-[#111827]">
+                  {focusMode ? 'Focus Mode · Overdue & Today' : currentMeta.label}
+                </h1>
+              </div>
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-[#475569] mt-0.5">
-                <span>{currentMeta.subtitle}</span>
+                <span>
+                  {focusMode
+                    ? 'Distraction-free view showing only Overdue and Today'
+                    : currentMeta.subtitle}
+                </span>
                 {statusInfo && (
                   <span className="font-mono text-[12px] text-[#334155]">
                     ·{' '}
@@ -688,7 +830,7 @@ export default function App() {
                 type="button"
                 disabled={syncing}
                 onClick={handleSyncNow}
-                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-[#111827] px-3.5 py-2 text-[13px] font-medium text-white hover:bg-[#1E293B] active:scale-[0.97] disabled:opacity-60 transition-[background-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827] cursor-pointer"
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-[#111827] px-3.5 py-2 text-[13px] font-medium text-white hover:bg-[#1E293B] active:scale-[0.97] disabled:opacity-60 transition-[background-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
                 {syncing ? 'Syncing…' : 'Sync now'}
@@ -698,14 +840,13 @@ export default function App() {
                 type="button"
                 aria-label="Open settings"
                 onClick={() => setSettingsOpen(true)}
-                className="w-10 h-10 rounded-xl bg-white border border-[#CBD5E1] text-[#334155] hover:text-[#111827] hover:bg-[#F1F5F9] active:scale-95 flex items-center justify-center transition-[background-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827] cursor-pointer"
+                className="w-10 h-10 rounded-xl bg-white/90 border border-[#CBD5E1] text-[#334155] hover:text-[#111827] hover:bg-white active:scale-95 flex items-center justify-center transition-[background-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
               >
                 <Settings className="w-4 h-4" />
               </button>
             </div>
           </header>
 
-          {/* Inline Sync Error or Gemini Free-Tier Quota Warning */}
           {statusInfo?.last_error && (
             <div
               role="alert"
@@ -751,17 +892,20 @@ export default function App() {
             </div>
           )}
 
-          {/* Filters & Search */}
-          <div className="mt-4">
-            <FilterBar
-              filters={filters}
-              availableSubjects={counts.subjects}
-              availableSenders={counts.senders}
-              searchRef={searchRef}
-              onChange={updateFilters}
-              onClearAll={clearAllFilters}
-            />
-          </div>
+          {/* Filters & Quick Add */}
+          {!focusMode && (
+            <div className="mt-4 space-y-3">
+              <FilterBar
+                filters={filters}
+                availableSubjects={counts.subjects}
+                availableSenders={counts.senders}
+                searchRef={searchRef}
+                onChange={updateFilters}
+                onClearAll={clearAllFilters}
+              />
+              <QuickAddInput timezone={timezone} onAddPersonalTodo={handleAddPersonalTodo} />
+            </div>
+          )}
 
           {/* Undo / Status Toast */}
           <AnimatePresence>
@@ -771,7 +915,7 @@ export default function App() {
                 initial={reduced ? { opacity: 1 } : { opacity: 0, y: -6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={reduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
-                transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+                transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
                 className="mt-3 rounded-xl bg-[#1E293B] text-white px-3.5 py-2.5 text-[13px] flex items-center justify-between gap-3"
               >
                 <span>{toast.message}</span>
@@ -810,41 +954,48 @@ export default function App() {
                 {[1, 2, 3, 4].map((n) => (
                   <div
                     key={n}
-                    className="h-12 rounded-xl bg-white border border-[#E2E8F0] animate-pulse"
+                    className="h-12 rounded-xl bg-white/80 border border-[#E2E8F0] animate-pulse"
                   />
                 ))}
               </div>
             ) : grouped.length === 0 ? (
-              <div className="rounded-2xl bg-white border border-dashed border-[#CBD5E1] p-8 text-center space-y-2">
+              <div className="rounded-[20px] glass-card p-8 text-center space-y-2.5">
                 <p className="text-[15px] font-semibold text-[#111827]">
                   {hasAnyActiveFilter
                     ? 'No updates match these filters'
-                    : filters.scope === 'focused'
-                      ? 'Nothing due this week'
-                      : 'No updates here yet'}
+                    : focusMode
+                      ? 'Nothing overdue or due today'
+                      : filters.scope === 'focused'
+                        ? "That's everything for the next 7 days."
+                        : 'No updates here yet'}
                 </p>
-                <p className="text-[13px] text-[#475569]">
-                  {hasAnyActiveFilter
-                    ? 'Try clearing filters or switching to Show all dates.'
-                    : 'Switch to Show all to see undated FYI notes or past items.'}
-                </p>
-                <div className="pt-1 flex justify-center gap-2">
+                <div className="pt-1 flex flex-wrap justify-center gap-2">
                   {hasAnyActiveFilter && (
                     <button
                       type="button"
                       onClick={clearAllFilters}
-                      className="min-h-[36px] rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[12.5px] font-medium text-[#111827] hover:bg-[#F1F5F9] cursor-pointer"
+                      className="min-h-[38px] rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#111827] hover:bg-[#F1F5F9] cursor-pointer"
                     >
                       Clear filters
                     </button>
                   )}
-                  {filters.scope === 'focused' && (
+                  {!focusMode && filters.scope === 'focused' && counts.undated > 0 && (
                     <button
                       type="button"
                       onClick={() => updateFilters({ scope: 'all' })}
-                      className="min-h-[36px] rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[12.5px] font-medium text-[#111827] hover:bg-[#F1F5F9] cursor-pointer"
+                      className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#111827] hover:bg-[#F1F5F9] cursor-pointer"
                     >
-                      Show all updates
+                      <span>{counts.undated} undated items</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  {focusMode && (
+                    <button
+                      type="button"
+                      onClick={() => setFocusMode(false)}
+                      className="min-h-[38px] rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#111827] hover:bg-[#F1F5F9] cursor-pointer"
+                    >
+                      Exit focus mode
                     </button>
                   )}
                 </div>
@@ -865,15 +1016,16 @@ export default function App() {
                 const showAllInGroup = Boolean(expandedCaps[group.key]) || group.items.length <= GROUP_CAP
                 const visibleSlice = showAllInGroup ? group.items : group.items.slice(0, GROUP_CAP)
                 const remainingCount = group.items.length - visibleSlice.length
+                const canReorder = group.key !== 'past'
 
                 return (
                   <section key={group.key} aria-label={group.label}>
-                    <div className="flex items-center justify-between mb-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                       <button
                         type="button"
                         aria-expanded={isOpen}
                         onClick={() => toggleGroupOpen(group.key, isOpen)}
-                        className={`flex items-center gap-2 text-[13.5px] font-semibold cursor-pointer focus-visible:outline-2 focus-visible:outline-[#111827] rounded px-1 py-0.5 ${
+                        className={`flex items-center gap-2 text-[13.5px] font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 rounded-lg px-1 py-0.5 ${
                           group.isAmber ? 'text-[#B45309]' : 'text-[#1E293B]'
                         }`}
                       >
@@ -888,10 +1040,10 @@ export default function App() {
                         {group.isAmber && <AlertTriangle className="w-4 h-4" aria-hidden="true" />}
                         <span>{group.label}</span>
                         <span
-                          className={`rounded-md px-1.5 py-0.5 font-mono text-[12px] ${
+                          className={`rounded-md px-2 py-0.5 font-mono text-[12px] ${
                             group.isAmber
                               ? 'bg-[#FFFBEB] border border-[#F59E0B]/50 text-[#B45309]'
-                              : 'bg-[#E6EDF5] text-[#334155]'
+                              : 'bg-white/90 border border-[#DCE5EE] text-[#334155]'
                           }`}
                         >
                           {group.items.length}
@@ -902,7 +1054,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={handleDismissOldOverdue}
-                          className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[12px] font-medium text-[#475569] hover:text-[#991B1B] hover:border-[#FECACA] hover:bg-[#FEF2F2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
+                          className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white/90 px-2.5 py-1 text-[12px] font-medium text-[#475569] hover:text-[#991B1B] hover:border-[#FECACA] hover:bg-[#FEF2F2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           Dismiss old overdue (14d+)
@@ -913,7 +1065,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={handleClearPast}
-                          className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[12px] font-medium text-[#475569] hover:text-[#991B1B] hover:border-[#FECACA] hover:bg-[#FEF2F2] cursor-pointer"
+                          className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white/90 px-2.5 py-1 text-[12px] font-medium text-[#475569] hover:text-[#991B1B] hover:border-[#FECACA] hover:bg-[#FEF2F2] cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           Clear past
@@ -936,6 +1088,8 @@ export default function App() {
                               isFocused={
                                 focusedIndex >= 0 && flatVisibleItems[focusedIndex]?.id === item.id
                               }
+                              isDragging={draggingId === item.id}
+                              draggableEnabled={canReorder}
                               forceEditTrigger={editTrigger}
                               onStatusChange={handleStatusChange}
                               onAcknowledge={handleAcknowledge}
@@ -944,6 +1098,20 @@ export default function App() {
                               onEditSave={handleEditSave}
                               onAcceptSuggestion={handleAcceptSuggestion}
                               onIgnoreSuggestion={handleIgnoreSuggestion}
+                              onDragStartItem={(id) => setDraggingId(id)}
+                              onDropOnItem={(targetId) => {
+                                if (draggingId !== null) {
+                                  handleReorderBucket(group.items, draggingId, targetId)
+                                }
+                                setDraggingId(null)
+                              }}
+                              onMoveStep={(id, dir) => {
+                                const curIdx = group.items.findIndex((x) => x.id === id)
+                                const swapIdx = dir === 'up' ? curIdx - 1 : curIdx + 1
+                                if (curIdx !== -1 && swapIdx >= 0 && swapIdx < group.items.length) {
+                                  handleReorderBucket(group.items, id, group.items[swapIdx].id)
+                                }
+                              }}
                             />
                           </AnimatedRow>
                         ))}
@@ -969,29 +1137,93 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile (<900px) Bottom Section Bar */}
+      {/* Floating Bottom-Right Stacked Utility Buttons (Focus Mode + Command Palette) */}
+      <div className="fixed bottom-18 min-[900px]:bottom-6 right-4 sm:right-6 z-30 flex flex-col gap-2">
+        <button
+          type="button"
+          title={focusMode ? 'Exit focus mode' : 'Focus mode (Overdue + Today only)'}
+          aria-label={focusMode ? 'Exit focus mode' : 'Toggle focus mode'}
+          aria-pressed={focusMode}
+          onClick={() => setFocusMode((v) => !v)}
+          className={`w-11 h-11 rounded-2xl glass-card flex items-center justify-center transition-transform duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer ${
+            focusMode ? 'bg-[#111827] text-white' : 'text-[#334155] hover:text-[#111827]'
+          }`}
+        >
+          {focusMode ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+        </button>
+
+        <button
+          type="button"
+          title="Quick search & commands (⌘K)"
+          aria-label="Open command palette"
+          onClick={() => setPaletteOpen(true)}
+          className="w-11 h-11 rounded-2xl glass-card flex items-center justify-center text-[#334155] hover:text-[#111827] transition-transform duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
+        >
+          <Search className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Mobile (<900px) Bottom Utility Bar (mirrors slim rail) */}
       <nav
-        aria-label="Mobile section navigation"
-        className="min-[900px]:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t border-[#DCE5EE] px-2 py-1.5 flex items-center justify-around shadow-[0_-4px_20px_rgba(15,23,42,0.06)]"
+        aria-label="Mobile utility bar"
+        className="min-[900px]:hidden fixed bottom-0 inset-x-0 z-40 glass-card border-t border-[#DCE5EE] px-2 py-1.5 flex items-center justify-around"
       >
-        {SECTION_META.map((item) => {
-          const Icon = item.icon
-          const active = section === item.key
-          return (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => setSection(item.key)}
-              className={`min-h-[44px] px-2.5 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium cursor-pointer ${
-                active ? 'bg-[#EEF2F6] text-[#111827] font-semibold' : 'text-[#475569]'
-              }`}
-            >
-              <Icon className="w-4 h-4" aria-hidden="true" />
-              <span>{item.shortLabel}</span>
-            </button>
-          )
-        })}
+        <button
+          type="button"
+          onClick={() => {
+            setFocusMode(false)
+            setMobilePlannerOpen((v) => !v)
+          }}
+          className={`min-h-[44px] px-3 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium cursor-pointer ${
+            !focusMode ? 'bg-[#EEF2F6] text-[#111827] font-semibold' : 'text-[#475569]'
+          }`}
+        >
+          <CalendarRange className="w-4 h-4" aria-hidden="true" />
+          <span>Planner</span>
+        </button>
+        <button
+          type="button"
+          onClick={handleSyncNow}
+          className="min-h-[44px] px-3 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium text-[#475569] cursor-pointer"
+        >
+          <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <span>Sync</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setPaletteOpen(true)}
+          className="min-h-[44px] px-3 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium text-[#475569] cursor-pointer"
+        >
+          <Search className="w-4 h-4" aria-hidden="true" />
+          <span>Search</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSettingsOpen(true)}
+          className="min-h-[44px] px-3 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium text-[#475569] cursor-pointer"
+        >
+          <Settings className="w-4 h-4" aria-hidden="true" />
+          <span>Settings</span>
+        </button>
       </nav>
+
+      <CommandPalette
+        open={paletteOpen}
+        updates={updates}
+        onClose={() => setPaletteOpen(false)}
+        onSelectSection={(sec) => {
+          setFocusMode(false)
+          setSection(sec)
+        }}
+        onSelectItem={(it) => {
+          setFocusMode(false)
+          setSection(it.section)
+          updateFilters({ q: it.title, scope: 'all' })
+        }}
+        onSyncNow={handleSyncNow}
+        onToggleFocusMode={() => setFocusMode((v) => !v)}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
 
       <SettingsDrawer
         open={settingsOpen}

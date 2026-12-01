@@ -5,6 +5,7 @@ import {
   Clock,
   ExternalLink,
   FileText,
+  GripVertical,
   History,
   Paperclip,
   Pencil,
@@ -38,6 +39,8 @@ interface UpdateRowProps {
   timezone: string
   availableSubjects?: string[]
   isFocused?: boolean
+  isDragging?: boolean
+  draggableEnabled?: boolean
   forceEditTrigger?: number
   onStatusChange: (id: number, nextStatus: UpdateStatus) => void
   onAcknowledge: (id: number) => void
@@ -46,6 +49,9 @@ interface UpdateRowProps {
   onEditSave: (id: number, fields: EditFieldsPayload) => Promise<void>
   onAcceptSuggestion: (id: number) => void
   onIgnoreSuggestion: (id: number) => void
+  onDragStartItem?: (id: number) => void
+  onDropOnItem?: (targetId: number) => void
+  onMoveStep?: (id: number, direction: 'up' | 'down') => void
 }
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.23, 1, 0.32, 1]
@@ -56,6 +62,8 @@ export function UpdateRow({
   timezone,
   availableSubjects = [],
   isFocused = false,
+  isDragging = false,
+  draggableEnabled = false,
   forceEditTrigger = 0,
   onStatusChange,
   onAcknowledge,
@@ -64,6 +72,9 @@ export function UpdateRow({
   onEditSave,
   onAcceptSuggestion,
   onIgnoreSuggestion,
+  onDragStartItem,
+  onDropOnItem,
+  onMoveStep,
 }: UpdateRowProps) {
   const [expanded, setExpanded] = useState(false)
   const [showFullQuote, setShowFullQuote] = useState(false)
@@ -131,21 +142,51 @@ export function UpdateRow({
     }
   }
 
+  const isPinned = item.status === 'pinned'
+  const useHatch = isPinned || isDragging || isFocused
+
   return (
     <div
       data-update-id={item.id}
-      className={`rounded-xl border transition-[border-color,background-color,box-shadow] duration-150 ${
+      draggable={draggableEnabled}
+      onDragStart={() => onDragStartItem?.(item.id)}
+      onDragOver={(e) => {
+        if (draggableEnabled) e.preventDefault()
+      }}
+      onDrop={() => onDropOnItem?.(item.id)}
+      className={`group w-full min-w-0 rounded-xl border transition-[border-color,background-color,box-shadow] duration-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_1px_2px_rgba(17,24,39,0.03)] ${
         isFocused ? 'ring-2 ring-[#111827]/45 ring-offset-2 ring-offset-[#F8FAFC]' : ''
       } ${
-        isUrgent
-          ? 'bg-white border-[#D8E2EC] border-l-[3px] border-l-[#D97706]'
+        useHatch
+          ? 'hatch-surface border-[#CBD5E1]'
           : isPastOrDone
-            ? 'bg-[#F8FAFC] border-[#E2E8F0] opacity-85'
-            : 'bg-white border-[#DCE5EE] hover:border-[#B8C7D6]'
-      }`}
+            ? 'bg-white/65 border-[#E2E8F0] opacity-85'
+            : 'bg-white/92 border-[#DCE5EE] hover:border-[#B8C7D6]'
+      } ${isUrgent ? 'border-l-[3px] border-l-[#D97706]' : ''}`}
     >
       {/* Collapsed Row: strictly 3 zones, uniform height */}
-      <div className="flex items-center gap-2 px-2.5 sm:px-3.5 py-1 min-h-[44px]">
+      <div className="flex items-center gap-1.5 px-2 sm:px-3 py-1 min-h-[44px] min-w-0">
+        {/* Subtle drag handle (visible on hover/focus) for intra-bucket reordering */}
+        {draggableEnabled && (
+          <button
+            type="button"
+            title="Drag to reorder (or Alt+Up/Down)"
+            aria-label={`Reorder ${item.title}`}
+            onKeyDown={(e) => {
+              if (e.altKey && e.key === 'ArrowUp') {
+                e.preventDefault()
+                onMoveStep?.(item.id, 'up')
+              } else if (e.altKey && e.key === 'ArrowDown') {
+                e.preventDefault()
+                onMoveStep?.(item.id, 'down')
+              }
+            }}
+            className="hidden sm:flex shrink-0 w-5 h-8 items-center justify-center rounded text-[#64748B] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 cursor-grab active:cursor-grabbing transition-opacity"
+          >
+            <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        )}
+
         {/* Zone 1: Checked checkbox (Done/Past with tooltip "Undo"), compact "Got it" (active info), or checkbox */}
         {item.kind === 'info' && !isPastOrDone ? (
           <button
@@ -181,10 +222,10 @@ export function UpdateRow({
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded((prev) => !prev)}
-          className="flex-1 min-w-0 min-h-[40px] flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-left rounded-lg px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
+          className="flex-1 min-w-0 overflow-hidden min-h-[40px] flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1 text-left rounded-lg px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
         >
           {/* Zone 2: Subject chip (body font, shown on Done rows too) + Title + optional Paperclip / Pin / New */}
-          <div className="min-w-0 flex items-center gap-2 flex-1">
+          <div className="min-w-0 flex items-center gap-2 flex-1 overflow-hidden">
             {item.subject && (
               <span
                 className={`shrink-0 rounded-md border px-2 py-0.5 font-sans text-[12px] font-medium leading-tight ${getSubjectChipClass(

@@ -107,7 +107,7 @@ export function MiniCalendarCard({
         </div>
       </div>
 
-      <div className="rounded-2xl bg-white border border-[#DCE5EE] p-3 shadow-[0_4px_16px_-10px_rgba(15,23,42,0.08)]">
+      <div className="rounded-[20px] glass-card p-3">
         <div className="grid grid-cols-7 gap-y-1 text-center mb-1">
           {WEEKDAYS.map((w) => (
             <div key={w} className="text-[12px] font-medium text-[#475569] py-1">
@@ -126,10 +126,12 @@ export function MiniCalendarCard({
             let cellClasses =
               'relative h-8 w-full rounded-lg text-[12.5px] font-medium flex items-center justify-center transition-[background-color,color,border-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer active:scale-95 '
 
-            if (isSelected) {
-              cellClasses += 'bg-[#DCE6F2] border-2 border-[#111827] text-[#111827] font-semibold'
-            } else if (isToday) {
-              cellClasses += 'bg-[#F1F5F9] border-2 border-[#475569] text-[#111827] font-semibold'
+            if (isSelected || (isToday && !selectedDate)) {
+              // Reference style: dark rounded-square for active/today day
+              cellClasses += 'bg-[#111827] text-white font-semibold shadow-xs'
+            } else if (isToday && selectedDate) {
+              // Secondary highlighted day (Today while another date is selected)
+              cellClasses += 'bg-[#E2E8F0] text-[#111827] font-semibold hover:bg-[#CBD5E1]'
             } else if (!cell.currentMonth) {
               cellClasses += 'text-[#94A3B8] hover:bg-[#F8FAFC]'
             } else if (hasEvents) {

@@ -15,26 +15,80 @@
 
 html,
 body {
+  max-width: 100%;
+  overflow-x: hidden;
   font-family: var(--font-sans);
-  background-color: #e4edf5;
+  background:
+    radial-gradient(1100px 700px at 8% 4%, #f4f8fc 0%, rgba(244, 248, 252, 0) 60%),
+    linear-gradient(145deg, #e7eff7 0%, #dce6f0 55%, #d3dfec 100%);
+  background-attachment: fixed;
   color: #111827;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Tactile diagonal hatch pattern inspired by the reference Planner active row */
+/* Soft glass surface panels matching reference */
+.glass-shell {
+  background: rgba(243, 247, 251, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    0 1px 2px rgba(17, 24, 39, 0.04),
+    0 16px 40px rgba(17, 24, 39, 0.07);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.glass-panel {
+  background: rgba(255, 255, 255, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(17, 24, 39, 0.04),
+    0 12px 32px rgba(17, 24, 39, 0.05);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.glass-card {
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(220, 229, 238, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 1px 2px rgba(17, 24, 39, 0.04),
+    0 10px 24px rgba(17, 24, 39, 0.045);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-shell {
+    background: #f3f7fb;
+    border-color: #d8e2ec;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .glass-panel {
+    background: #f8fafc;
+    border-color: #dce5ee;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .glass-card {
+    background: #ffffff;
+    border-color: #dce5ee;
+  }
+}
+
+/* Fine diagonal hatch strictly for pinned, selected, or dragged rows (never for urgency) */
 .hatch-surface {
-  background-color: #f9fbfd;
+  background-color: rgba(248, 250, 252, 0.94);
   background-image: repeating-linear-gradient(
     -45deg,
-    rgba(17, 24, 39, 0.028) 0px,
-    rgba(17, 24, 39, 0.028) 1px,
+    rgba(17, 24, 39, 0.032) 0px,
+    rgba(17, 24, 39, 0.032) 1px,
     transparent 1px,
     transparent 6px
   );
 }
 
-/* Subtle custom scrollbars for internal planner panes */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

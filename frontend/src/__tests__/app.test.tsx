@@ -4,6 +4,7 @@ import App from '../App'
 import { UpdateRow } from '../components/UpdateRow'
 import type { PulseUpdate } from '../types'
 import { formatDueChip, groupUpdatesByLifecycle, truncateAtWordBoundary } from '../utils/grouping'
+import { parseQuickTodoInput } from '../utils/quickAddParser'
 import { parseUrlState, serializeUrlState } from '../utils/urlState'
 
 function makeSampleUpdate(overrides: Partial<PulseUpdate> = {}): PulseUpdate {
@@ -348,5 +349,26 @@ describe('Part B row & quote rules', () => {
     const t = truncateAtWordBoundary('one two three four five', 12)
     expect(t.isTruncated).toBe(true)
     expect(t.text).toBe('one two…')
+  })
+})
+
+describe('Part A quick-add local date/time parser', () => {
+  it('parses tomorrow, weekday, and 12h/24h times without any API call', () => {
+    const now = new Date('2026-12-01T10:00:00+05:30') // Tuesday
+    expect(parseQuickTodoInput('Buy foam board tomorrow 5pm', 'Asia/Kolkata', now)).toEqual({
+      title: 'Buy foam board',
+      due_date: '2026-12-02',
+      due_time: '17:00',
+    })
+    expect(parseQuickTodoInput('Print jury sheets fri 2:30pm', 'Asia/Kolkata', now)).toEqual({
+      title: 'Print jury sheets',
+      due_date: '2026-12-04',
+      due_time: '14:30',
+    })
+    expect(parseQuickTodoInput('Email prof 16:00', 'Asia/Kolkata', now)).toEqual({
+      title: 'Email prof',
+      due_date: '2026-12-01',
+      due_time: '16:00',
+    })
   })
 })

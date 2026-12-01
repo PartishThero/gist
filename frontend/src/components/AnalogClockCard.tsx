@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react'
 
 interface AnalogClockCardProps {
+  timezone: string
+  overdueCount: number
+  dueTodayCount: number
   urgentCount: number
-  onShowUrgent: () => void
+  onFilterOverdue: () => void
+  onFilterToday: () => void
+  onFilterUrgent: () => void
 }
 
 function formatOrdinalDay(day: number): string {
@@ -19,7 +24,15 @@ function formatOrdinalDay(day: number): string {
   }
 }
 
-export function AnalogClockCard({ urgentCount, onShowUrgent }: AnalogClockCardProps) {
+export function AnalogClockCard({
+  timezone,
+  overdueCount,
+  dueTodayCount,
+  urgentCount,
+  onFilterOverdue,
+  onFilterToday,
+  onFilterUrgent,
+}: AnalogClockCardProps) {
   const [now, setNow] = useState(() => new Date())
 
   useEffect(() => {
@@ -27,107 +40,146 @@ export function AnalogClockCard({ urgentCount, onShowUrgent }: AnalogClockCardPr
     return () => clearInterval(id)
   }, [])
 
-  const seconds = now.getSeconds()
-  const minutes = now.getMinutes()
-  const hours = now.getHours() % 12
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  })
+    .formatToParts(now)
+    .reduce<Record<string, string>>((acc, p) => {
+      if (p.type !== 'literal') acc[p.type] = p.value
+      return acc
+    }, {})
+
+  const hour24 = Number(parts.hour || 0) % 24
+  const minutes = Number(parts.minute || 0)
+  const seconds = Number(parts.second || 0)
+  const hours = hour24 % 12
 
   const secDeg = seconds * 6
   const minDeg = minutes * 6 + seconds * 0.1
   const hourDeg = hours * 30 + minutes * 0.5
 
-  const timeLabel = now
-    .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+  const timeLabel = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  })
+    .format(now)
     .toLowerCase()
     .replace(' ', '')
-  const weekday = now.toLocaleDateString('en-US', { weekday: 'short' })
-  const month = now.toLocaleDateString('en-US', { month: 'short' })
-  const dayOrdinal = formatOrdinalDay(now.getDate())
 
+  const dayOrdinal = formatOrdinalDay(Number(parts.day || 1))
   const ticks = Array.from({ length: 24 }, (_, i) => i * 15)
 
   return (
-    <div className="rounded-2xl bg-white border border-[#E1E8F0] px-4 py-3.5 shadow-[0_6px_24px_-12px_rgba(15,23,42,0.08)] flex items-center gap-4">
-      {/* Minimalist SVG Clock Face matching Pinterest reference */}
-      <div className="relative shrink-0 w-[92px] h-[92px]">
-        <svg viewBox="0 0 100 100" className="w-full h-full">
-          {ticks.map((deg) => {
-            const isQuarter = deg % 90 === 0
-            const rad = ((deg - 90) * Math.PI) / 180
-            const rOuter = 44
-            const rInner = isQuarter ? 38.5 : 41
-            const x1 = 50 + rInner * Math.cos(rad)
-            const y1 = 50 + rInner * Math.sin(rad)
-            const x2 = 50 + rOuter * Math.cos(rad)
-            const y2 = 50 + rOuter * Math.sin(rad)
-            return (
-              <line
-                key={deg}
-                x1={x1}
-                y1={y1}
-                x2={x2}
-                y2={y2}
-                stroke={isQuarter ? '#475569' : '#CBD5E1'}
-                strokeWidth={isQuarter ? '1.6' : '1.1'}
-                strokeLinecap="round"
-              />
-            )
-          })}
+    <div className="rounded-[20px] glass-card p-3.5 space-y-3">
+      <div className="flex items-center gap-4">
+        {/* Minimalist SVG Clock Face matching Pinterest reference */}
+        <div className="relative shrink-0 w-[86px] h-[86px]">
+          <svg viewBox="0 0 100 100" className="w-full h-full" aria-hidden="true">
+            {ticks.map((deg) => {
+              const isQuarter = deg % 90 === 0
+              const rad = ((deg - 90) * Math.PI) / 180
+              const rOuter = 44
+              const rInner = isQuarter ? 38.5 : 41
+              const x1 = 50 + rInner * Math.cos(rad)
+              const y1 = 50 + rInner * Math.sin(rad)
+              const x2 = 50 + rOuter * Math.cos(rad)
+              const y2 = 50 + rOuter * Math.sin(rad)
+              return (
+                <line
+                  key={deg}
+                  x1={x1}
+                  y1={y1}
+                  x2={x2}
+                  y2={y2}
+                  stroke={isQuarter ? '#475569' : '#CBD5E1'}
+                  strokeWidth={isQuarter ? '1.6' : '1.1'}
+                  strokeLinecap="round"
+                />
+              )
+            })}
 
-          {/* Hour hand */}
-          <line
-            x1="50"
-            y1="50"
-            x2="50"
-            y2="27"
-            stroke="#111827"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            transform={`rotate(${hourDeg} 50 50)`}
-          />
-          {/* Minute hand */}
-          <line
-            x1="50"
-            y1="50"
-            x2="50"
-            y2="18"
-            stroke="#111827"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            transform={`rotate(${minDeg} 50 50)`}
-          />
-          {/* Second hand */}
-          <line
-            x1="50"
-            y1="56"
-            x2="50"
-            y2="15"
-            stroke="#94A3B8"
-            strokeWidth="1"
-            strokeLinecap="round"
-            transform={`rotate(${secDeg} 50 50)`}
-          />
-          <circle cx="50" cy="50" r="3" fill="#111827" />
-        </svg>
+            <line
+              x1="50"
+              y1="50"
+              x2="50"
+              y2="27"
+              stroke="#111827"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              transform={`rotate(${hourDeg} 50 50)`}
+            />
+            <line
+              x1="50"
+              y1="50"
+              x2="50"
+              y2="18"
+              stroke="#111827"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              transform={`rotate(${minDeg} 50 50)`}
+            />
+            <line
+              x1="50"
+              y1="56"
+              x2="50"
+              y2="15"
+              stroke="#94A3B8"
+              strokeWidth="1"
+              strokeLinecap="round"
+              transform={`rotate(${secDeg} 50 50)`}
+            />
+            <circle cx="50" cy="50" r="3" fill="#111827" />
+          </svg>
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="text-[22px] font-semibold tracking-tight text-[#111827] leading-tight">
+            {timeLabel}
+          </div>
+          <div className="text-[13px] text-[#475569] mt-0.5">
+            {parts.weekday}, {dayOrdinal} {parts.month}
+          </div>
+        </div>
       </div>
 
-      <div className="min-w-0 flex-1">
-        <div className="text-[20px] font-semibold tracking-tight text-[#111827] leading-tight">
-          {timeLabel}
-        </div>
-        <div className="text-[12.5px] text-[#475569] mt-0.5">
-          {weekday}, {dayOrdinal} {month}
-        </div>
-
-        {urgentCount > 0 && (
-          <button
-            type="button"
-            onClick={onShowUrgent}
-            className="mt-2.5 inline-flex items-center gap-1.5 rounded-md bg-[#FFFBEB] border border-[#F59E0B]/50 px-2 py-1 text-[12px] font-semibold text-[#B45309] hover:bg-[#FEF3C7] active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer"
-          >
-            <span className="w-1.5 h-1.5 rounded-full bg-[#D97706]" />
-            {urgentCount} urgent active
-          </button>
-        )}
+      {/* Clickable stats bar underneath (no separate urgent pill) */}
+      <div className="pt-2 border-t border-[#E6EDF4] flex flex-wrap items-center gap-1.5 text-[12px]">
+        <button
+          type="button"
+          onClick={onFilterOverdue}
+          className={`rounded-md px-1.5 py-1 font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 ${
+            overdueCount > 0
+              ? 'text-[#B45309] bg-[#FFFBEB] hover:bg-[#FEF3C7]'
+              : 'text-[#475569] hover:bg-[#EEF2F6]'
+          }`}
+        >
+          {overdueCount} overdue
+        </button>
+        <span className="text-[#94A3B8]" aria-hidden="true">·</span>
+        <button
+          type="button"
+          onClick={onFilterToday}
+          className="rounded-md px-1.5 py-1 font-medium text-[#334155] hover:bg-[#EEF2F6] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45"
+        >
+          {dueTodayCount} due today
+        </button>
+        <span className="text-[#94A3B8]" aria-hidden="true">·</span>
+        <button
+          type="button"
+          onClick={onFilterUrgent}
+          className="rounded-md px-1.5 py-1 font-medium text-[#334155] hover:bg-[#EEF2F6] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45"
+        >
+          {urgentCount} urgent
+        </button>
       </div>
     </div>
   )

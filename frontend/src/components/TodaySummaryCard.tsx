@@ -29,7 +29,7 @@ export function TodaySummaryCard({
   }).format(now)
 
   return (
-    <div className="rounded-2xl bg-white border border-[#DCE5EE] p-3.5 shadow-[0_4px_16px_-10px_rgba(15,23,42,0.08)] space-y-2.5">
+    <div className="rounded-[20px] glass-card p-3.5 space-y-2.5">
       <div className="flex items-center justify-between">
         <span className="text-[12px] font-mono font-medium text-[#475569]">Today</span>
         <span className="text-[13px] font-semibold text-[#111827]">{dateHeading}</span>

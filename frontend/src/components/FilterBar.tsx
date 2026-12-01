@@ -119,7 +119,7 @@ export function FilterBar({
         <div
           role="group"
           aria-label="Filter by kind"
-          className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-white border border-[#DCE5EE] p-1"
+          className="inline-flex flex-wrap items-center gap-1 max-w-full rounded-xl bg-white border border-[#DCE5EE] p-1"
         >
           {KIND_CHIPS.map((c) => {
             const active = filters.kind === c.key
