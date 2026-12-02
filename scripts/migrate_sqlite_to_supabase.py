@@ -13,7 +13,7 @@ import os
 import sqlite3
 import sys
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime, time, timezone
 from pathlib import Path
 from typing import Any
@@ -44,6 +44,7 @@ def _parse_legacy_dt_utc(raw: Any, legacy_tz_name: str = "Asia/Kolkata") -> date
         return None
     tz = ZoneInfo(legacy_tz_name)
     normalized = text[:-1] + "+00:00" if text.endswith("Z") else text
+    dt: datetime | None = None
     try:
         dt = datetime.fromisoformat(normalized)
     except ValueError:
@@ -52,7 +53,7 @@ def _parse_legacy_dt_utc(raw: Any, legacy_tz_name: str = "Asia/Kolkata") -> date
                 dt = datetime.strptime(text, fmt)
                 break
             except ValueError:
-                dt = None  # type: ignore[assignment]
+                dt = None
         if dt is None:
             return None
     if dt.tzinfo is None:
@@ -351,7 +352,7 @@ def _convert_update_row(
         "urgency": max(1, min(5, int(row.get("urgency") or 3))),
         "due_date": due_date,
         "due_time": due_time,
-        "confidence": max(0.0, min(1.0, float(row.get("confidence") if row.get("confidence") is not None else 1.0))),
+        "confidence": max(0.0, min(1.0, float(row["confidence"]) if row.get("confidence") is not None else 1.0)),
         "supersedes_id": int(row["supersedes_id"]) if row.get("supersedes_id") is not None else None,
         "sender_name": str(row.get("sender_name") or ""),
         "sender_role": str(row.get("sender_role") or ""),
@@ -828,10 +829,11 @@ def run_migration(options: MigrationOptions) -> dict[str, Any]:
                 # Verify committed Postgres state against SQLite source
                 with pg_conn.transaction():
                     pg_conn.execute("SELECT set_config('app.user_id', %s, true)", (target_uid,))
-                    dst_groups_cnt = pg_conn.execute(
+                    grp_row = pg_conn.execute(
                         "SELECT count(*) AS c FROM public.monitored_groups WHERE user_id = %s::uuid",
                         (target_uid,),
-                    ).fetchone()["c"]
+                    ).fetchone()
+                    dst_groups_cnt = int(grp_row["c"]) if grp_row else 0
                     dst_updates = pg_conn.execute(
                         """
                         SELECT legacy_id, title, due_date, dismissed_at, edited_by_user,
@@ -842,14 +844,16 @@ def run_migration(options: MigrationOptions) -> dict[str, Any]:
                         """,
                         (target_uid,),
                     ).fetchall()
-                    dst_state_cnt = pg_conn.execute(
+                    state_row = pg_conn.execute(
                         "SELECT count(*) AS c FROM public.user_state WHERE user_id = %s::uuid",
                         (target_uid,),
-                    ).fetchone()["c"]
-                    dst_usage_cnt = pg_conn.execute(
+                    ).fetchone()
+                    dst_state_cnt = int(state_row["c"]) if state_row else 0
+                    usage_row = pg_conn.execute(
                         "SELECT count(*) AS c FROM public.user_api_usage WHERE user_id = %s::uuid",
                         (target_uid,),
-                    ).fetchone()["c"]
+                    ).fetchone()
+                    dst_usage_cnt = int(usage_row["c"]) if usage_row else 0
 
                 dst_checksum = _compute_updates_checksum(
                     [

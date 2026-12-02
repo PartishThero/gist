@@ -2866,7 +2866,12 @@ class Database:
     @classmethod
     def _row_to_dict(cls, row: dict[str, Any]) -> dict[str, Any]:
         d = cls._normalize_row(row)
-        for json_key, fallback in [("source_msg_ids", []), ("history", []), ("suggested_change", None)]:
+        fallbacks: tuple[tuple[str, Any], ...] = (
+            ("source_msg_ids", []),
+            ("history", []),
+            ("suggested_change", None),
+        )
+        for json_key, fallback in fallbacks:
             val = d.get(json_key)
             if isinstance(val, str):
                 try:

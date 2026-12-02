@@ -13,7 +13,6 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 import httpx
 import jwt
@@ -25,7 +24,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.config import Settings, _parse_origins
 from backend.app.database import Database
-from backend.app.main import _request_id_ctx, create_app
+from backend.app.main import create_app
 from backend.app.security import SecretBox
 from scripts.rotate_secrets import rotate_encrypted_secrets
 from worker.sync import run_worker_once

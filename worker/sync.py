@@ -103,11 +103,14 @@ async def run_worker_once(
         user_id = str(job["user_id"])
         lease_key = str(job["lease_key"])
 
-        async def _heartbeat() -> None:
+        async def _heartbeat(
+            _lease_key: str = lease_key,
+            _holder: str = resolved_holder,
+        ) -> None:
             await asyncio.to_thread(
                 db.heartbeat_sync_lease,
-                lease_key,
-                resolved_holder,
+                _lease_key,
+                _holder,
                 lease_ttl_seconds=lease_ttl_seconds,
             )
 

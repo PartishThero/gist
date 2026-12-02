@@ -6,3 +6,7 @@ testpaths = ["backend/tests"]
 venvPath = "backend"
 venv = ".venv"
 extraPaths = [".", "backend"]
+
+[tool.ruff.lint]
+select = ["E", "F", "B"]
+ignore = ["E501", "E402", "B008"]

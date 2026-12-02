@@ -59,6 +59,11 @@ def pg_url(tmp_path: Path):
     """Spin up an isolated local PostgreSQL cluster (or use TEST_ADMIN_DATABASE_URL in CI)."""
     env_url = os.getenv("TEST_ADMIN_DATABASE_URL", "").strip()
     if env_url:
+        _run_psql(
+            env_url,
+            "DO $$ BEGIN IF to_regclass('public.sync_leases') IS NOT NULL THEN "
+            "TRUNCATE TABLE auth.users, public.sync_leases, public.rate_limits CASCADE; END IF; END $$;",
+        )
         yield env_url
         return
 

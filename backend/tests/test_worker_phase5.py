@@ -28,10 +28,8 @@ from fastapi.testclient import TestClient
 from telethon.crypto import AuthKey
 from telethon.errors import (
     AuthKeyUnregisteredError,
-    FloodWaitError,
     PhoneCodeExpiredError,
     PhoneCodeInvalidError,
-    PhoneNumberInvalidError,
 )
 from telethon.sessions import StringSession
 
@@ -48,9 +46,7 @@ from backend.app.prefilter import RawMessage
 from backend.app.security import SecretBox
 from backend.app.telegram_sync import (
     process_raw_messages_pipeline,
-    start_telegram_login,
     sync_user_groups,
-    verify_telegram_login,
 )
 from worker.sync import run_worker_once
 
@@ -480,7 +476,6 @@ def test_atomic_daily_quota_concurrency_and_worker_quota_reached(
     monkeypatch: pytest.MonkeyPatch,
 ):
     uid, groups = _seed_connected_user(clean_pg, daily_limit=3)
-    grp = groups[0]
     box = SecretBox(TEST_FERNET_KEY)
 
     # 1. 8 concurrent quota reservations against daily_limit=3 -> exact 3 succeed
