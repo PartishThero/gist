@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import App from '../App'
+import { AuthScreen } from '../components/AuthScreen'
+import { SettingsDrawer } from '../components/SettingsDrawer'
 import { UpdateRow } from '../components/UpdateRow'
-import type { PulseUpdate } from '../types'
+import type { PulseUpdate, StatusInfo } from '../types'
 import { formatDueChip, groupUpdatesByLifecycle, truncateAtWordBoundary } from '../utils/grouping'
 import { parseQuickTodoInput } from '../utils/quickAddParser'
 import { parseUrlState, serializeUrlState } from '../utils/urlState'
@@ -457,5 +459,198 @@ describe('Multi-user auth gate & multi-group UI', () => {
     })
     expect(qs).toContain('group=2')
     expect(parseUrlState(qs).filters.groupId).toBe(2)
+  })
+})
+
+describe('Forgot password & admin password management UI', () => {
+  it('supports forgot-password request and code reset in AuthScreen', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/auth/forgot-password' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            message: 'Reset request sent to admin.',
+          }),
+          { status: 200 }
+        )
+      }
+      if (url === '/api/auth/reset-password' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            message: 'Password updated. You can now sign in with your new password.',
+          }),
+          { status: 200 }
+        )
+      }
+      return new Response(JSON.stringify({}), { status: 404 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <AuthScreen
+        authInfo={{ authenticated: false, has_unclaimed_admin: false }}
+        onAuthenticated={() => {}}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Forgot password\?/i }))
+    fireEvent.change(screen.getByLabelText(/Email or username/i), {
+      target: { value: 'bob@campus.edu' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Send reset request/i }))
+
+    expect(await screen.findByText(/Reset request sent to admin\./i)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /I already have a reset code or recovery key/i }))
+    fireEvent.change(screen.getByLabelText(/Reset code or personal recovery key/i), {
+      target: { value: 'one-time-token-123' },
+    })
+    fireEvent.change(screen.getByLabelText(/^New password$/i), {
+      target: { value: 'newpass123' },
+    })
+    fireEvent.change(screen.getByLabelText(/Confirm new password/i), {
+      target: { value: 'newpass123' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Set new password/i }))
+
+    expect(await screen.findByText(/Password updated\. You can now sign in/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Sign in$/i })).toBeInTheDocument()
+    vi.unstubAllGlobals()
+  })
+
+  it('shows Admin Password Management in SettingsDrawer only for admins and issues reset codes', async () => {
+    const baseStatus: StatusInfo = {
+      ok: true,
+      user: {
+        id: 1,
+        identifier: 'admin@campus.edu',
+        display_name: 'Admin',
+        is_admin: true,
+        timezone: 'Asia/Kolkata',
+        telegram_connected: false,
+        telegram_phone_hint: '',
+        telegram_display_name: '',
+        gemini_configured: false,
+        gemini_key_hint: '',
+        has_recovery_key: false,
+      },
+      group_title: 'Workspace',
+      timezone: 'Asia/Kolkata',
+      info_archive_days: 7,
+      telegram_configured: false,
+      gemini_configured: false,
+      gemini_model: 'gemini-2.5-flash',
+      gemini_daily_limit: 250,
+      gemini_quota_pct: 0,
+      batch_interval_minutes: 12,
+      batch_max_messages: 30,
+      monitored_groups_count: 0,
+      last_synced_at: '',
+      last_sync_at: '',
+      last_error: '',
+      last_sync_status: '',
+      new_since_last_visit: 0,
+      has_real_data: false,
+      requests_today: 0,
+      messages_today: 0,
+    }
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/admin/password-resets') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            users: [
+              {
+                id: 1,
+                identifier: 'admin@campus.edu',
+                display_name: 'Admin',
+                is_admin: true,
+                has_recovery_key: false,
+                created_at: '2026-12-01T00:00:00Z',
+              },
+              {
+                id: 2,
+                identifier: 'bob@campus.edu',
+                display_name: 'Bob',
+                is_admin: false,
+                has_recovery_key: false,
+                created_at: '2026-12-01T01:00:00Z',
+              },
+            ],
+            requests: [
+              {
+                id: 10,
+                user_id: 2,
+                identifier: 'bob@campus.edu',
+                display_name: 'Bob',
+                is_admin: false,
+                status: 'pending',
+                note: 'Forgot login',
+                created_at: '2026-12-02T05:00:00Z',
+                resolved_at: null,
+              },
+            ],
+          }),
+          { status: 200 }
+        )
+      }
+      if (url === '/api/admin/users/2/reset-token' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            user_id: 2,
+            identifier: 'bob@campus.edu',
+            reset_token: 'RST-SECRET-CODE-999',
+            expires_at: '2026-12-02T06:00:00Z',
+            ttl_minutes: 30,
+          }),
+          { status: 200 }
+        )
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { rerender } = render(
+      <SettingsDrawer
+        open
+        statusInfo={baseStatus}
+        showAnalogClock
+        onToggleAnalogClock={() => {}}
+        onOpenConnections={() => {}}
+        onUpdated={() => {}}
+        onLogout={() => {}}
+        onClose={() => {}}
+      />
+    )
+
+    expect(await screen.findByText(/Admin · Password Management/i)).toBeInTheDocument()
+    expect(await screen.findByText('Forgot login')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Issue reset code/i }))
+    expect(await screen.findByText('RST-SECRET-CODE-999')).toBeInTheDocument()
+
+    // Non-admin user does not see Admin · Password Management
+    rerender(
+      <SettingsDrawer
+        open
+        statusInfo={{
+          ...baseStatus,
+          user: { ...baseStatus.user!, id: 2, identifier: 'bob@campus.edu', is_admin: false },
+        }}
+        showAnalogClock
+        onToggleAnalogClock={() => {}}
+        onOpenConnections={() => {}}
+        onUpdated={() => {}}
+        onLogout={() => {}}
+        onClose={() => {}}
+      />
+    )
+    expect(screen.queryByText(/Admin · Password Management/i)).not.toBeInTheDocument()
+    vi.unstubAllGlobals()
   })
 })

@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
@@ -19,10 +21,13 @@ from .config import PROJECT_ROOT, Settings, get_settings
 from .database import Database
 from .security import (
     SecretBox,
+    generate_recovery_key,
+    generate_reset_token,
     generate_session_token,
     hash_password,
     hash_token,
     mask_secret,
+    normalize_recovery_key,
     verify_password,
 )
 from .telegram_sync import (
@@ -35,6 +40,8 @@ from .telegram_sync import (
 logger = logging.getLogger(__name__)
 
 SESSION_COOKIE_NAME = "cp_session"
+SESSION_TTL_DAYS = 30
+SESSION_TTL_SECONDS = SESSION_TTL_DAYS * 24 * 3600
 
 
 class RegisterPayload(BaseModel):
@@ -54,6 +61,22 @@ class ClaimAdminPayload(BaseModel):
 class LoginPayload(BaseModel):
     identifier: str = Field(min_length=3, max_length=120)
     password: str = Field(min_length=1, max_length=128)
+
+
+class ChangePasswordPayload(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+class ForgotPasswordPayload(BaseModel):
+    identifier: str = Field(min_length=3, max_length=120)
+    note: str = Field(default="", max_length=240)
+
+
+class ResetPasswordPayload(BaseModel):
+    identifier: str = Field(min_length=3, max_length=120)
+    code: str = Field(min_length=4, max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
 
 
 class GeminiKeyPayload(BaseModel):
@@ -130,7 +153,40 @@ def _public_user_profile(user: dict[str, Any]) -> dict[str, Any]:
         "telegram_display_name": user.get("telegram_display_name") or "",
         "gemini_configured": bool(user.get("gemini_api_key_enc")),
         "gemini_key_hint": user.get("gemini_key_hint") or "",
+        "has_recovery_key": bool(user.get("recovery_key_hash")),
     }
+
+
+class _ResetRateLimiter:
+    """In-memory sliding-window rate limiter for password reset attempts."""
+
+    def __init__(self, max_per_target: int = 5, max_per_ip: int = 20, window_seconds: int = 900):
+        self.max_per_target = max_per_target
+        self.max_per_ip = max_per_ip
+        self.window_seconds = window_seconds
+        self._target_hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
+        self._ip_hits: dict[str, deque[float]] = defaultdict(deque)
+
+    def _prune(self, dq: deque[float], now: float) -> None:
+        cutoff = now - self.window_seconds
+        while dq and dq[0] <= cutoff:
+            dq.popleft()
+
+    def is_limited(self, ip: str, identifier: str) -> bool:
+        now = time.monotonic()
+        t_dq = self._target_hits[(ip, identifier)]
+        ip_dq = self._ip_hits[ip]
+        self._prune(t_dq, now)
+        self._prune(ip_dq, now)
+        return len(t_dq) >= self.max_per_target or len(ip_dq) >= self.max_per_ip
+
+    def record_failure(self, ip: str, identifier: str) -> None:
+        now = time.monotonic()
+        self._target_hits[(ip, identifier)].append(now)
+        self._ip_hits[ip].append(now)
+
+    def clear_target(self, ip: str, identifier: str) -> None:
+        self._target_hits.pop((ip, identifier), None)
 
 
 def _mask_phone(phone: str) -> str:
@@ -144,9 +200,12 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     settings = settings_override or get_settings()
     db = Database(settings.database_path)
     secret_box = SecretBox(settings.database_path.parent, env_key=settings.app_encryption_key)
+    reset_limiter = _ResetRateLimiter()
 
     def _set_session_cookie(response: Response, token: str, request: Request) -> None:
-        is_https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+        forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        is_https = request.url.scheme == "https" or forwarded_proto == "https"
+        expires_at = datetime.now(timezone.utc) + timedelta(days=SESSION_TTL_DAYS)
         response.set_cookie(
             key=SESSION_COOKIE_NAME,
             value=token,
@@ -154,7 +213,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             samesite="lax",
             secure=is_https,
             path="/",
-            max_age=30 * 24 * 3600,
+            max_age=SESSION_TTL_SECONDS,
+            expires=expires_at,
         )
 
     def _try_get_current_user(request: Request) -> dict[str, Any] | None:
@@ -167,6 +227,11 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         user = _try_get_current_user(request)
         if not user:
             raise HTTPException(status_code=401, detail="Not authenticated")
+        return user
+
+    def require_admin(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+        if not user.get("is_admin"):
+            raise HTTPException(status_code=403, detail="Admin access required")
         return user
 
     async def _periodic_sync_loop() -> None:
@@ -192,7 +257,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
                     db.set_state("last_sync_status", f"Error: {exc}", user_id=uid)
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI):
+    async def lifespan(_app: FastAPI):
         task: asyncio.Task | None = None
         if settings.enable_background_loop:
             task = asyncio.create_task(_periodic_sync_loop())
@@ -279,19 +344,22 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         return {"ok": True, "multi_user": True}
 
     @app.get("/api/auth/me")
-    def auth_me(request: Request) -> dict:
+    def auth_me(request: Request, response: Response) -> dict:
         claim_info = db.get_unclaimed_admin_summary()
         env_import_available = bool(
             claim_info.get("has_unclaimed_admin")
             and (settings.gemini_configured or settings.telegram_configured)
         )
-        user = _try_get_current_user(request)
+        token = request.cookies.get(SESSION_COOKIE_NAME)
+        user = db.get_user_by_session_hash(hash_token(token)) if token else None
         if not user:
             return {
                 "authenticated": False,
                 "env_import_available": env_import_available,
                 **claim_info,
             }
+        if token and db.refresh_session_if_needed(hash_token(token), days=SESSION_TTL_DAYS):
+            _set_session_cookie(response, token, request)
         return {
             "authenticated": True,
             "user": _public_user_profile(user),
@@ -311,7 +379,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             timezone_name=payload.timezone or settings.timezone,
         )
         token = generate_session_token()
-        db.create_session(int(user["id"]), hash_token(token))
+        db.create_session(int(user["id"]), hash_token(token), days=SESSION_TTL_DAYS)
         _set_session_cookie(response, token, request)
         return {"ok": True, "user": _public_user_profile(user)}
 
@@ -374,7 +442,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             user = db.get_user_by_id(uid) or user
 
         token = generate_session_token()
-        db.create_session(uid, hash_token(token))
+        db.create_session(uid, hash_token(token), days=SESSION_TTL_DAYS)
         _set_session_cookie(response, token, request)
         return {"ok": True, "user": _public_user_profile(user)}
 
@@ -384,7 +452,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         if not user or not verify_password(payload.password, user["password_hash"]):
             raise HTTPException(status_code=401, detail="Invalid email/username or password.")
         token = generate_session_token()
-        db.create_session(int(user["id"]), hash_token(token))
+        db.create_session(int(user["id"]), hash_token(token), days=SESSION_TTL_DAYS)
         _set_session_cookie(response, token, request)
         return {"ok": True, "user": _public_user_profile(user)}
 
@@ -395,6 +463,130 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             db.delete_session_by_hash(hash_token(token))
         response.delete_cookie(SESSION_COOKIE_NAME, path="/")
         return {"ok": True}
+
+    @app.post("/api/auth/change-password")
+    def change_password(
+        payload: ChangePasswordPayload,
+        request: Request,
+        response: Response,
+        user: dict = Depends(get_current_user),
+    ) -> dict:
+        if not verify_password(payload.current_password, user["password_hash"]):
+            raise HTTPException(status_code=400, detail="Current password is incorrect.")
+        uid = int(user["id"])
+        db.update_user_password(uid, hash_password(payload.new_password))
+        db.delete_user_sessions(uid)
+        token = generate_session_token()
+        db.create_session(uid, hash_token(token), days=SESSION_TTL_DAYS)
+        _set_session_cookie(response, token, request)
+        return {"ok": True}
+
+    @app.post("/api/auth/recovery-key")
+    def rotate_recovery_key(user: dict = Depends(get_current_user)) -> dict:
+        raw_key = generate_recovery_key()
+        key_hash = hash_token(normalize_recovery_key(raw_key))
+        db.set_user_recovery_key_hash(int(user["id"]), key_hash)
+        return {"ok": True, "recovery_key": raw_key, "has_recovery_key": True}
+
+    @app.post("/api/auth/forgot-password")
+    def forgot_password(payload: ForgotPasswordPayload) -> dict:
+        ident = payload.identifier.strip().lower()
+        user = db.get_user_by_identifier(ident)
+        if user:
+            db.create_password_reset_request(int(user["id"]), note=payload.note)
+        return {
+            "ok": True,
+            "message": (
+                "If an account exists for that identifier, a reset request has been "
+                "recorded for the workspace administrator."
+            ),
+        }
+
+    @app.post("/api/auth/reset-password")
+    def reset_password(payload: ResetPasswordPayload, request: Request) -> dict:
+        ident = payload.identifier.strip().lower()
+        client_ip = request.client.host if request.client else "unknown"
+        if reset_limiter.is_limited(client_ip, ident):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many reset attempts. Please wait 15 minutes and try again.",
+            )
+
+        raw_code = payload.code.strip()
+        token_candidate = hash_token(raw_code)
+        recovery_norm = normalize_recovery_key(raw_code)
+        recovery_candidate = hash_token(recovery_norm) if len(recovery_norm) >= 16 else ""
+
+        user = db.get_user_by_identifier(ident)
+        verified = False
+        if user:
+            uid = int(user["id"])
+            if db.consume_password_reset_token(uid, token_candidate):
+                verified = True
+            elif recovery_candidate and db.consume_recovery_key(uid, recovery_candidate):
+                verified = True
+
+        if not user or not verified:
+            reset_limiter.record_failure(client_ip, ident)
+            raise HTTPException(status_code=400, detail="Invalid identifier or reset code.")
+
+        reset_limiter.clear_target(client_ip, ident)
+        db.update_user_password(int(user["id"]), hash_password(payload.new_password))
+        db.delete_user_sessions(int(user["id"]))
+        return {
+            "ok": True,
+            "message": "Password updated. You can now sign in with your new password.",
+        }
+
+    # ------------------------------------------------------------------
+    # Admin Password & User Management Routes
+    # ------------------------------------------------------------------
+
+    @app.get("/api/admin/password-resets", dependencies=[Depends(require_admin)])
+    def list_admin_password_resets() -> dict:
+        return {
+            "ok": True,
+            "users": db.list_users_admin_summary(),
+            "requests": db.list_password_reset_requests(include_resolved=False),
+        }
+
+    @app.post("/api/admin/users/{user_id}/reset-token")
+    def issue_admin_reset_token(
+        user_id: int,
+        admin_user: dict = Depends(require_admin),
+    ) -> dict:
+        target = db.get_user_by_id(user_id)
+        if not target or target.get("needs_claim"):
+            raise HTTPException(status_code=404, detail="User not found")
+        raw_token = generate_reset_token()
+        created = db.create_password_reset_token(
+            user_id=user_id,
+            token_hash=hash_token(raw_token),
+            issued_by_user_id=int(admin_user["id"]),
+            ttl_minutes=30,
+        )
+        return {
+            "ok": True,
+            "user_id": user_id,
+            "identifier": target["identifier"],
+            "reset_token": raw_token,
+            "expires_at": created["expires_at"],
+            "ttl_minutes": 30,
+        }
+
+    @app.post("/api/admin/password-resets/{request_id}/dismiss", dependencies=[Depends(require_admin)])
+    def dismiss_admin_password_reset(request_id: int) -> dict:
+        if not db.update_password_reset_request_status(request_id, "dismissed"):
+            raise HTTPException(status_code=404, detail="Reset request not found")
+        return {"ok": True}
+
+    @app.post("/api/admin/users/{user_id}/revoke-sessions", dependencies=[Depends(require_admin)])
+    def revoke_user_sessions(user_id: int) -> dict:
+        target = db.get_user_by_id(user_id)
+        if not target or target.get("needs_claim"):
+            raise HTTPException(status_code=404, detail="User not found")
+        db.delete_user_sessions(user_id)
+        return {"ok": True, "user_id": user_id}
 
     # ------------------------------------------------------------------
     # BYOK Connections & Monitored Groups Routes

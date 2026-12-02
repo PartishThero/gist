@@ -1,6 +1,7 @@
 import { Clock, Link2, LogOut, X } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import type { StatusInfo } from '../types'
+import { PasswordManagementPanel } from './PasswordManagementPanel'
 
 interface SettingsDrawerProps {
   open: boolean
@@ -8,6 +9,7 @@ interface SettingsDrawerProps {
   showAnalogClock: boolean
   onToggleAnalogClock: (next: boolean) => void
   onOpenConnections: () => void
+  onUpdated: () => void
   onLogout: () => void
   onClose: () => void
 }
@@ -18,6 +20,7 @@ export function SettingsDrawer({
   showAnalogClock,
   onToggleAnalogClock,
   onOpenConnections,
+  onUpdated,
   onLogout,
   onClose,
 }: SettingsDrawerProps) {
@@ -102,6 +105,12 @@ export function SettingsDrawer({
                 Manage Telegram, Gemini Key &amp; Groups ({statusInfo?.monitored_groups_count ?? 0})
               </button>
             </div>
+
+            <PasswordManagementPanel
+              open={open}
+              user={statusInfo?.user}
+              onUpdated={onUpdated}
+            />
 
             {/* Display Preferences */}
             <div className="mt-3 space-y-2.5">

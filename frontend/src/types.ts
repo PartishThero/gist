@@ -46,6 +46,28 @@ export interface AuthUser {
   telegram_display_name: string
   gemini_configured: boolean
   gemini_key_hint: string
+  has_recovery_key?: boolean
+}
+
+export interface AdminUserSummary {
+  id: number
+  identifier: string
+  display_name: string
+  is_admin: boolean
+  has_recovery_key: boolean
+  created_at: string
+}
+
+export interface PasswordResetRequestItem {
+  id: number
+  user_id: number
+  identifier: string
+  display_name: string
+  is_admin: boolean
+  status: 'pending' | 'issued' | 'completed' | 'dismissed'
+  note: string
+  created_at: string
+  resolved_at: string | null
 }
 
 export interface AuthMeResponse {

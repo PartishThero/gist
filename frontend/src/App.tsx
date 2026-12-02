@@ -1371,6 +1371,7 @@ export default function App() {
           localStorage.setItem(CLOCK_PREF_KEY, JSON.stringify(next))
         }}
         onOpenConnections={() => setConnectionsOpen(true)}
+        onUpdated={fetchData}
         onLogout={handleLogout}
         onClose={() => setSettingsOpen(false)}
       />

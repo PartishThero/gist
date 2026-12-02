@@ -56,6 +56,25 @@ def generate_session_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+def generate_reset_token() -> str:
+    """Generate a high-entropy single-use password reset token."""
+    return secrets.token_urlsafe(18)
+
+
+_RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def generate_recovery_key() -> str:
+    """Generate a 20-character (100-bit) formatted personal recovery key."""
+    chars = [secrets.choice(_RECOVERY_ALPHABET) for _ in range(20)]
+    return "-".join("".join(chars[i : i + 4]) for i in range(0, 20, 4))
+
+
+def normalize_recovery_key(value: str) -> str:
+    """Normalize user-entered recovery key by stripping whitespace/hyphens and uppercasing."""
+    return "".join(ch for ch in (value or "").upper() if ch.isalnum())
+
+
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 

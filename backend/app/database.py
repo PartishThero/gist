@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import re
@@ -34,6 +35,7 @@ CREATE TABLE IF NOT EXISTS users (
     telegram_display_name TEXT NOT NULL DEFAULT '',
     gemini_api_key_enc TEXT NOT NULL DEFAULT '',
     gemini_key_hint TEXT NOT NULL DEFAULT '',
+    recovery_key_hash TEXT NOT NULL DEFAULT '',
     group_title TEXT NOT NULL DEFAULT 'Workspace',
     created_at TEXT NOT NULL
 );
@@ -47,6 +49,31 @@ CREATE TABLE IF NOT EXISTS user_sessions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS password_reset_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'issued', 'completed', 'dismissed')),
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_pwd_reset_req_user ON password_reset_requests(user_id, status);
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    issued_by_user_id INTEGER,
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 5,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_pwd_reset_tok_user ON password_reset_tokens(user_id);
 
 CREATE TABLE IF NOT EXISTS telegram_login_flows (
     flow_id TEXT PRIMARY KEY,
@@ -172,6 +199,10 @@ MIGRATION_COLUMNS: list[tuple[str, str]] = [
     ("user_id", "INTEGER NOT NULL DEFAULT 1"),
     ("group_id", "INTEGER"),
     ("group_title", "TEXT NOT NULL DEFAULT ''"),
+]
+
+USER_MIGRATION_COLUMNS: list[tuple[str, str]] = [
+    ("recovery_key_hash", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 LIFECYCLE_ORDER: dict[str, int] = {
@@ -407,6 +438,7 @@ class Database:
             ).fetchone()
 
             if not table_exists:
+                missing: list[tuple[str, str]] = []
                 conn.executescript(SCHEMA_SQL)
             else:
                 existing_cols = {
@@ -438,6 +470,18 @@ class Database:
 
                 # Ensure multi-user tables exist
                 conn.executescript(SCHEMA_SQL)
+
+                user_cols = {
+                    row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()
+                }
+                user_missing = [
+                    (col, ddl) for col, ddl in USER_MIGRATION_COLUMNS if col not in user_cols
+                ]
+                if user_missing:
+                    if not missing:
+                        self._backup_db_file()
+                    for col, ddl in user_missing:
+                        conn.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
 
                 # If updates still has the legacy single-tenant UNIQUE constraint on primary_msg_id alone,
                 # rebuild it cleanly so multiple groups / users never collide on message IDs.
@@ -671,14 +715,16 @@ class Database:
         name = (display_name or identifier.split("@")[0]).strip() or norm_id
         now_iso = datetime.now(timezone.utc).isoformat()
         with self.connect() as conn:
+            has_any_user = conn.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+            is_admin_val = 0 if has_any_user else 1
             cur = conn.execute(
                 """
                 INSERT INTO users (
                     identifier, display_name, password_hash, is_admin, needs_claim,
                     timezone, group_title, created_at
-                ) VALUES (?, ?, ?, 0, 0, ?, 'All Groups', ?)
+                ) VALUES (?, ?, ?, ?, 0, ?, 'All Groups', ?)
                 """,
-                (norm_id, name, password_hash, timezone_name, now_iso),
+                (norm_id, name, password_hash, is_admin_val, timezone_name, now_iso),
             )
             row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
             return dict(row)
@@ -731,21 +777,307 @@ class Database:
             )
 
     def get_user_by_session_hash(self, token_hash: str) -> dict[str, Any] | None:
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(timezone.utc)
         with self.connect() as conn:
             row = conn.execute(
                 """
-                SELECT u.* FROM user_sessions s
+                SELECT u.*, s.expires_at AS _session_expires_at
+                FROM user_sessions s
                 JOIN users u ON u.id = s.user_id
-                WHERE s.token_hash = ? AND s.expires_at > ? AND u.needs_claim = 0
+                WHERE s.token_hash = ? AND u.needs_claim = 0
                 """,
-                (token_hash, now_iso),
+                (token_hash,),
             ).fetchone()
-            return dict(row) if row else None
+            if not row:
+                return None
+            exp_raw = row["_session_expires_at"]
+            if not exp_raw or parse_dt_utc(exp_raw) <= now:
+                conn.execute("DELETE FROM user_sessions WHERE token_hash = ?", (token_hash,))
+                return None
+            user_dict = dict(row)
+            user_dict.pop("_session_expires_at", None)
+            return user_dict
+
+    def refresh_session_if_needed(
+        self,
+        token_hash: str,
+        days: int = 30,
+        renew_if_remaining_less_than_days: int = 29,
+    ) -> bool:
+        """Extend session lifetime to `days` from now when less than threshold remains."""
+        now = datetime.now(timezone.utc)
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT expires_at FROM user_sessions WHERE token_hash = ?",
+                (token_hash,),
+            ).fetchone()
+            if not row or not row["expires_at"]:
+                return False
+            exp_dt = parse_dt_utc(row["expires_at"])
+            if exp_dt <= now:
+                return False
+            if (exp_dt - now) >= timedelta(days=renew_if_remaining_less_than_days):
+                return False
+            next_exp = (now + timedelta(days=days)).isoformat()
+            conn.execute(
+                "UPDATE user_sessions SET expires_at = ? WHERE token_hash = ?",
+                (next_exp, token_hash),
+            )
+            return True
 
     def delete_session_by_hash(self, token_hash: str) -> None:
         with self.connect() as conn:
             conn.execute("DELETE FROM user_sessions WHERE token_hash = ?", (token_hash,))
+
+    def delete_user_sessions(self, user_id: int) -> None:
+        """Invalidate every active session belonging to a user."""
+        with self.connect() as conn:
+            conn.execute("DELETE FROM user_sessions WHERE user_id = ?", (user_id,))
+
+    def update_user_password(self, user_id: int, password_hash: str) -> None:
+        """Replace a user's stored password hash."""
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ?",
+                (password_hash, user_id),
+            )
+
+    def set_user_recovery_key_hash(self, user_id: int, key_hash: str) -> None:
+        """Set or replace a user's hashed personal recovery key."""
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE users SET recovery_key_hash = ? WHERE id = ?",
+                (key_hash, user_id),
+            )
+
+    def list_users_admin_summary(self) -> list[dict[str, Any]]:
+        """List non-sensitive account summaries for admin user management."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    id,
+                    identifier,
+                    display_name,
+                    is_admin,
+                    created_at,
+                    CASE WHEN recovery_key_hash != '' THEN 1 ELSE 0 END AS has_recovery_key
+                FROM users
+                WHERE needs_claim = 0
+                ORDER BY is_admin DESC, created_at ASC
+                """
+            ).fetchall()
+            return [
+                {
+                    "id": int(r["id"]),
+                    "identifier": r["identifier"],
+                    "display_name": r["display_name"],
+                    "is_admin": bool(r["is_admin"]),
+                    "has_recovery_key": bool(r["has_recovery_key"]),
+                    "created_at": r["created_at"],
+                }
+                for r in rows
+            ]
+
+    def create_password_reset_request(self, user_id: int, note: str = "") -> dict[str, Any]:
+        """Record or refresh a pending forgot-password request for an active user."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        cleaned_note = (note or "").strip()[:240]
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT id FROM password_reset_requests WHERE user_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1",
+                (user_id,),
+            ).fetchone()
+            if existing:
+                conn.execute(
+                    "UPDATE password_reset_requests SET note = ?, created_at = ? WHERE id = ?",
+                    (cleaned_note, now_iso, existing["id"]),
+                )
+                req_id = int(existing["id"])
+            else:
+                cur = conn.execute(
+                    """
+                    INSERT INTO password_reset_requests (user_id, status, note, created_at)
+                    VALUES (?, 'pending', ?, ?)
+                    """,
+                    (user_id, cleaned_note, now_iso),
+                )
+                req_id = int(cur.lastrowid or 0)
+            row = conn.execute("SELECT * FROM password_reset_requests WHERE id = ?", (req_id,)).fetchone()
+            return dict(row) if row else {}
+
+    def list_password_reset_requests(self, include_resolved: bool = False) -> list[dict[str, Any]]:
+        """Return forgot-password requests joined with public user metadata."""
+        where_sql = "" if include_resolved else "WHERE r.status IN ('pending', 'issued')"
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT
+                    r.id,
+                    r.user_id,
+                    u.identifier,
+                    u.display_name,
+                    u.is_admin,
+                    r.status,
+                    r.note,
+                    r.created_at,
+                    r.resolved_at
+                FROM password_reset_requests r
+                JOIN users u ON u.id = r.user_id
+                {where_sql}
+                ORDER BY
+                    CASE r.status WHEN 'pending' THEN 0 WHEN 'issued' THEN 1 ELSE 2 END,
+                    r.created_at DESC
+                """
+            ).fetchall()
+            return [
+                {
+                    "id": int(r["id"]),
+                    "user_id": int(r["user_id"]),
+                    "identifier": r["identifier"],
+                    "display_name": r["display_name"],
+                    "is_admin": bool(r["is_admin"]),
+                    "status": r["status"],
+                    "note": r["note"],
+                    "created_at": r["created_at"],
+                    "resolved_at": r["resolved_at"],
+                }
+                for r in rows
+            ]
+
+    def update_password_reset_request_status(self, request_id: int, status: str) -> bool:
+        """Update the status of a forgot-password request."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        resolved = now_iso if status in {"completed", "dismissed"} else None
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE password_reset_requests SET status = ?, resolved_at = ? WHERE id = ?",
+                (status, resolved, request_id),
+            )
+            return cur.rowcount > 0
+
+    def create_password_reset_token(
+        self,
+        user_id: int,
+        token_hash: str,
+        issued_by_user_id: int | None,
+        ttl_minutes: int = 30,
+    ) -> dict[str, Any]:
+        """Issue a single-use expiring password reset token and invalidate older open tokens."""
+        now = datetime.now(timezone.utc)
+        now_iso = now.isoformat()
+        exp_iso = (now + timedelta(minutes=ttl_minutes)).isoformat()
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+                (now_iso, user_id),
+            )
+            cur = conn.execute(
+                """
+                INSERT INTO password_reset_tokens (
+                    user_id, token_hash, issued_by_user_id, created_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (user_id, token_hash, issued_by_user_id, now_iso, exp_iso),
+            )
+            conn.execute(
+                "UPDATE password_reset_requests SET status = 'issued' WHERE user_id = ? AND status = 'pending'",
+                (user_id,),
+            )
+            return {
+                "id": int(cur.lastrowid or 0),
+                "user_id": user_id,
+                "expires_at": exp_iso,
+            }
+
+    def consume_password_reset_token(self, user_id: int, candidate_hash: str) -> bool:
+        """Atomically verify and consume an active reset token; burns token on excessive failures."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, token_hash, failed_attempts, max_attempts
+                FROM password_reset_tokens
+                WHERE user_id = ?
+                  AND used_at IS NULL
+                  AND expires_at > ?
+                  AND failed_attempts < max_attempts
+                """,
+                (user_id, now_iso),
+            ).fetchall()
+
+            matched_id: int | None = None
+            for row in rows:
+                if hmac.compare_digest(row["token_hash"], candidate_hash):
+                    matched_id = int(row["id"])
+
+            if matched_id is None:
+                for row in rows:
+                    next_attempts = int(row["failed_attempts"]) + 1
+                    burn_ts = now_iso if next_attempts >= int(row["max_attempts"]) else None
+                    conn.execute(
+                        """
+                        UPDATE password_reset_tokens
+                        SET failed_attempts = ?, used_at = COALESCE(used_at, ?)
+                        WHERE id = ? AND used_at IS NULL
+                        """,
+                        (next_attempts, burn_ts, row["id"]),
+                    )
+                return False
+
+            cur = conn.execute(
+                "UPDATE password_reset_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL",
+                (now_iso, matched_id),
+            )
+            if cur.rowcount != 1:
+                return False
+
+            conn.execute(
+                "UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+                (now_iso, user_id),
+            )
+            conn.execute(
+                """
+                UPDATE password_reset_requests
+                SET status = 'completed', resolved_at = ?
+                WHERE user_id = ? AND status IN ('pending', 'issued')
+                """,
+                (now_iso, user_id),
+            )
+            return True
+
+    def consume_recovery_key(self, user_id: int, candidate_hash: str) -> bool:
+        """Atomically verify and consume a user's single-use personal recovery key."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT recovery_key_hash FROM users WHERE id = ? AND needs_claim = 0",
+                (user_id,),
+            ).fetchone()
+            stored = row["recovery_key_hash"] if row else ""
+            if not stored or not hmac.compare_digest(stored, candidate_hash):
+                return False
+
+            cur = conn.execute(
+                "UPDATE users SET recovery_key_hash = '' WHERE id = ? AND recovery_key_hash = ?",
+                (user_id, stored),
+            )
+            if cur.rowcount != 1:
+                return False
+
+            conn.execute(
+                "UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+                (now_iso, user_id),
+            )
+            conn.execute(
+                """
+                UPDATE password_reset_requests
+                SET status = 'completed', resolved_at = ?
+                WHERE user_id = ? AND status IN ('pending', 'issued')
+                """,
+                (now_iso, user_id),
+            )
+            return True
 
     def list_syncable_user_ids(self) -> list[int]:
         with self.connect() as conn:

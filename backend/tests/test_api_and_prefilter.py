@@ -564,3 +564,283 @@ def test_multi_user_isolation_and_multi_group_byok(tmp_path: Path):
     assert alice_client.patch(f"/api/updates/{bob_todo['id']}", json={"status": "done"}).status_code == 404
     assert alice_client.delete(f"/api/updates/{bob_todo['id']}").status_code == 404
     assert len(bob_client.get("/api/updates").json()["items"]) == 1
+
+
+def test_password_management_forgot_reset_recovery_and_admin_controls(tmp_path: Path):
+    from backend.app.security import hash_token
+    from backend.scripts.reset_password import (
+        issue_reset_token_for_identifier,
+        set_password_for_identifier,
+    )
+
+    db_path = tmp_path / "pwd_mgmt.db"
+    app = create_app(Settings(database_path=db_path, app_encryption_key="test-key"))
+    db = Database(db_path)
+
+    admin_client = TestClient(app)
+    bob_client = TestClient(app)
+    bob_second_session = TestClient(app)
+    anon_client = TestClient(app)
+
+    # First user on fresh DB becomes admin; second user is standard non-admin
+    reg_admin = admin_client.post(
+        "/api/auth/register",
+        json={"identifier": "admin@campus.edu", "password": "admin-pass-1", "display_name": "Admin"},
+    )
+    assert reg_admin.status_code == 200
+    assert reg_admin.json()["user"]["is_admin"] is True
+
+    reg_bob = bob_client.post(
+        "/api/auth/register",
+        json={"identifier": "bob@campus.edu", "password": "bob-pass-1", "display_name": "Bob"},
+    )
+    assert reg_bob.status_code == 200
+    assert reg_bob.json()["user"]["is_admin"] is False
+    bob_id = reg_bob.json()["user"]["id"]
+
+    # Bob signs in on a second device/session
+    assert bob_second_session.post(
+        "/api/auth/login",
+        json={"identifier": "bob@campus.edu", "password": "bob-pass-1"},
+    ).status_code == 200
+
+    # Non-admin & unauthenticated are blocked from admin password management
+    assert anon_client.get("/api/admin/password-resets").status_code == 401
+    assert bob_client.get("/api/admin/password-resets").status_code == 403
+    assert bob_client.post(f"/api/admin/users/{bob_id}/reset-token").status_code == 403
+
+    # Authenticated change-password validates current password and revokes other sessions
+    bad_change = bob_client.post(
+        "/api/auth/change-password",
+        json={"current_password": "wrong-password", "new_password": "bob-pass-2"},
+    )
+    assert bad_change.status_code == 400
+
+    good_change = bob_client.post(
+        "/api/auth/change-password",
+        json={"current_password": "bob-pass-1", "new_password": "bob-pass-2"},
+    )
+    assert good_change.status_code == 200
+    assert bob_client.get("/api/auth/me").json()["authenticated"] is True
+    assert bob_second_session.get("/api/status").status_code == 401
+
+    # Bob generates a personal recovery key, then resets via recovery key (case/dash insensitive)
+    rk_res = bob_client.post("/api/auth/recovery-key")
+    assert rk_res.status_code == 200
+    recovery_key = rk_res.json()["recovery_key"]
+    assert bob_client.get("/api/auth/me").json()["user"]["has_recovery_key"] is True
+
+    reset_with_rk = anon_client.post(
+        "/api/auth/reset-password",
+        json={
+            "identifier": "bob@campus.edu",
+            "code": recovery_key.lower().replace("-", " "),
+            "new_password": "bob-pass-3",
+        },
+    )
+    assert reset_with_rk.status_code == 200
+    # Existing session invalidated & recovery key is single-use
+    assert bob_client.get("/api/status").status_code == 401
+    replay_rk = anon_client.post(
+        "/api/auth/reset-password",
+        json={"identifier": "bob@campus.edu", "code": recovery_key, "new_password": "bob-pass-4"},
+    )
+    assert replay_rk.status_code == 400
+
+    # Anti-enumeration on forgot-password for unknown vs existing identifiers
+    fp_unknown = anon_client.post("/api/auth/forgot-password", json={"identifier": "nobody@campus.edu"})
+    fp_bob = anon_client.post(
+        "/api/auth/forgot-password",
+        json={"identifier": "bob@campus.edu", "note": "Locked out after browser reset"},
+    )
+    assert fp_unknown.status_code == 200 and fp_bob.status_code == 200
+    assert fp_unknown.json() == fp_bob.json()
+    assert "reset_token" not in fp_bob.text
+
+    # Admin sees pending request and non-sensitive user summaries
+    admin_list = admin_client.get("/api/admin/password-resets").json()
+    assert len(admin_list["requests"]) == 1
+    assert admin_list["requests"][0]["identifier"] == "bob@campus.edu"
+    assert "password_hash" not in str(admin_list)
+
+    # Admin issues a single-use reset token -> status moves to 'issued'
+    tok_res = admin_client.post(f"/api/admin/users/{bob_id}/reset-token")
+    assert tok_res.status_code == 200
+    issued_token = tok_res.json()["reset_token"]
+    assert admin_client.get("/api/admin/password-resets").json()["requests"][0]["status"] == "issued"
+
+    # Expired token cannot be consumed
+    expired_hash = hash_token("expired-test-token")
+    with db.connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO password_reset_tokens (user_id, token_hash, issued_by_user_id, created_at, expires_at)
+            VALUES (?, ?, 1, '2020-01-01T00:00:00+00:00', '2020-01-01T00:30:00+00:00')
+            """,
+            (bob_id, expired_hash),
+        )
+    assert anon_client.post(
+        "/api/auth/reset-password",
+        json={"identifier": "bob@campus.edu", "code": "expired-test-token", "new_password": "bob-pass-x"},
+    ).status_code == 400
+
+    # Valid admin-issued token works once, completes request, and logs Bob in with new password
+    reset_ok = anon_client.post(
+        "/api/auth/reset-password",
+        json={"identifier": "bob@campus.edu", "code": issued_token, "new_password": "bob-pass-5"},
+    )
+    assert reset_ok.status_code == 200
+    assert admin_client.get("/api/admin/password-resets").json()["requests"] == []
+    assert bob_client.post(
+        "/api/auth/login",
+        json={"identifier": "bob@campus.edu", "password": "bob-pass-5"},
+    ).status_code == 200
+
+    # Excess failed guesses burn active token and trigger rate limiting (429)
+    tok2 = admin_client.post(f"/api/admin/users/{bob_id}/reset-token").json()["reset_token"]
+    for i in range(5):
+        r = anon_client.post(
+            "/api/auth/reset-password",
+            json={"identifier": "bob@campus.edu", "code": f"wrong-code-{i}", "new_password": "bob-pass-6"},
+        )
+        assert r.status_code == 400
+    # 6th attempt from same client/target is rate-limited AND token was burned after 5 failed attempts
+    assert anon_client.post(
+        "/api/auth/reset-password",
+        json={"identifier": "bob@campus.edu", "code": tok2, "new_password": "bob-pass-6"},
+    ).status_code == 429
+    assert db.consume_password_reset_token(bob_id, hash_token(tok2)) is False
+
+    # Dismissing a pending request clears it from open list
+    anon_client.post("/api/auth/forgot-password", json={"identifier": "bob@campus.edu"})
+    open_reqs = admin_client.get("/api/admin/password-resets").json()["requests"]
+    assert len(open_reqs) == 1
+    assert admin_client.post(f"/api/admin/password-resets/{open_reqs[0]['id']}/dismiss").status_code == 200
+    assert admin_client.get("/api/admin/password-resets").json()["requests"] == []
+
+    # CLI recovery helpers work for local server admin recovery
+    cli_tok = issue_reset_token_for_identifier(db, "admin@campus.edu")
+    assert cli_tok is not None
+    assert db.consume_password_reset_token(1, hash_token(cli_tok)) is True
+    assert set_password_for_identifier(db, "admin@campus.edu", "admin-pass-2") is True
+    assert admin_client.get("/api/status").status_code == 401
+    assert admin_client.post(
+        "/api/auth/login",
+        json={"identifier": "admin@campus.edu", "password": "admin-pass-2"},
+    ).status_code == 200
+
+
+def test_v2_users_table_migrates_recovery_columns_without_data_loss(tmp_path: Path):
+    from backend.app.security import hash_password
+
+    v2_path = tmp_path / "v2_users.db"
+    conn = sqlite3.connect(str(v2_path))
+    conn.executescript(
+        """
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            identifier TEXT NOT NULL UNIQUE,
+            display_name TEXT NOT NULL,
+            password_hash TEXT NOT NULL DEFAULT '',
+            is_admin INTEGER NOT NULL DEFAULT 0,
+            needs_claim INTEGER NOT NULL DEFAULT 0,
+            timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+            info_archive_days INTEGER NOT NULL DEFAULT 7,
+            gemini_daily_limit INTEGER NOT NULL DEFAULT 250,
+            telegram_api_id INTEGER,
+            telegram_api_hash_enc TEXT NOT NULL DEFAULT '',
+            telegram_session_string_enc TEXT NOT NULL DEFAULT '',
+            telegram_phone_hint TEXT NOT NULL DEFAULT '',
+            telegram_display_name TEXT NOT NULL DEFAULT '',
+            gemini_api_key_enc TEXT NOT NULL DEFAULT '',
+            gemini_key_hint TEXT NOT NULL DEFAULT '',
+            group_title TEXT NOT NULL DEFAULT 'Workspace',
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE updates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL DEFAULT 1,
+            group_id INTEGER, group_title TEXT NOT NULL DEFAULT '',
+            section TEXT NOT NULL, tag TEXT NOT NULL DEFAULT 'INFO',
+            kind TEXT NOT NULL DEFAULT 'info', subject TEXT, title TEXT NOT NULL,
+            summary TEXT NOT NULL, urgency INTEGER NOT NULL DEFAULT 3, event_date TEXT,
+            due_date TEXT, due_time TEXT, confidence REAL NOT NULL DEFAULT 1.0,
+            supersedes_id INTEGER, sender_name TEXT NOT NULL, sender_role TEXT DEFAULT '',
+            primary_msg_id INTEGER NOT NULL, source_msg_ids TEXT NOT NULL DEFAULT '[]',
+            attachment_name TEXT DEFAULT '', original_excerpt TEXT NOT NULL DEFAULT '',
+            telegram_link TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'active',
+            is_demo INTEGER NOT NULL DEFAULT 0, is_personal INTEGER NOT NULL DEFAULT 0,
+            manual_order INTEGER, dismissed_at TEXT, edited_by_user INTEGER NOT NULL DEFAULT 0,
+            acknowledged_at TEXT, first_seen_at TEXT, last_seen_at TEXT, snoozed_until TEXT,
+            history TEXT NOT NULL DEFAULT '[]', suggested_change TEXT,
+            msg_timestamp TEXT NOT NULL, created_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX idx_updates_user_group_msg ON updates(user_id, COALESCE(group_id, 0), primary_msg_id);
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO users (id, identifier, display_name, password_hash, is_admin, needs_claim, created_at)
+        VALUES (1, 'existing@campus.edu', 'Existing Admin', ?, 1, 0, '2026-12-01T00:00:00Z')
+        """,
+        (hash_password("oldpass123"),),
+    )
+    conn.commit()
+    conn.close()
+
+    migrated = Database(v2_path)
+    user = migrated.get_user_by_identifier("existing@campus.edu")
+    assert user is not None
+    assert user["recovery_key_hash"] == ""
+    assert migrated.list_password_reset_requests() == []
+
+
+def test_session_token_30_day_expiry_and_sliding_renewal(tmp_path: Path):
+    db_path = tmp_path / "sessions_30d.db"
+    app = create_app(Settings(database_path=db_path, app_encryption_key="test-key"))
+    db = Database(db_path)
+    client = TestClient(app)
+
+    reg = client.post(
+        "/api/auth/register",
+        json={"identifier": "student@campus.edu", "password": "password123"},
+    )
+    assert reg.status_code == 200
+    cookie_header = reg.headers.get("set-cookie", "")
+    assert "Max-Age=2592000" in cookie_header
+    assert "expires=" in cookie_header.lower()
+    assert "HttpOnly" in cookie_header
+
+    with db.connect() as conn:
+        row = conn.execute("SELECT id, expires_at FROM user_sessions LIMIT 1").fetchone()
+    assert row is not None
+    exp_dt = datetime.fromisoformat(row["expires_at"])
+    remaining = exp_dt - datetime.now(timezone.utc)
+    assert timedelta(days=29, hours=23) <= remaining <= timedelta(days=30, minutes=1)
+
+    # Fresh session does not rewrite Set-Cookie unnecessarily
+    me_fresh = client.get("/api/auth/me")
+    assert me_fresh.status_code == 200 and me_fresh.json()["authenticated"] is True
+    assert "set-cookie" not in me_fresh.headers
+
+    # Simulate 5 days elapsed (25 days remaining) -> sliding renewal pushes back to ~30 days
+    older_exp = (datetime.now(timezone.utc) + timedelta(days=25)).isoformat()
+    with db.connect() as conn:
+        conn.execute("UPDATE user_sessions SET expires_at = ? WHERE id = ?", (older_exp, row["id"]))
+
+    me_renewed = client.get("/api/auth/me")
+    assert me_renewed.status_code == 200 and me_renewed.json()["authenticated"] is True
+    assert "Max-Age=2592000" in me_renewed.headers.get("set-cookie", "")
+    with db.connect() as conn:
+        refreshed_row = conn.execute("SELECT expires_at FROM user_sessions WHERE id = ?", (row["id"],)).fetchone()
+    assert refreshed_row is not None
+    assert datetime.fromisoformat(refreshed_row["expires_at"]) - datetime.now(timezone.utc) >= timedelta(days=29, hours=23)
+
+    # Expired session (> 30 days) is rejected and cleaned up
+    expired_iso = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    with db.connect() as conn:
+        conn.execute("UPDATE user_sessions SET expires_at = ? WHERE id = ?", (expired_iso, row["id"]))
+
+    assert client.get("/api/auth/me").json()["authenticated"] is False
+    assert client.get("/api/status").status_code == 401
+    with db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM user_sessions WHERE id = ?", (row["id"],)).fetchone()[0] == 0
