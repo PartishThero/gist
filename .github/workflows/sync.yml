@@ -2,14 +2,49 @@ name: Scheduled Telegram Sync
 
 on:
   schedule:
-    - cron: "*/20 * * * *"
+    - cron: "*/10 * * * *"
   workflow_dispatch:
 
+concurrency:
+  group: gist-sync-worker
+  cancel-in-progress: false
+
 jobs:
-  trigger-sync:
+  sync-worker:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Trigger Render /sync endpoint
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install --no-cache-dir -r requirements.txt
+
+      - name: Run Gist sync worker
+        env:
+          DATABASE_URL_WORKER: ${{ secrets.DATABASE_URL_WORKER }}
+          APP_ENCRYPTION_KEY: ${{ secrets.APP_ENCRYPTION_KEY }}
+          APP_ENCRYPTION_KEY_OLD: ${{ secrets.APP_ENCRYPTION_KEY_OLD }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          GEMINI_FALLBACK_MODEL: ${{ vars.GEMINI_FALLBACK_MODEL || 'gemini-2.5-flash-lite' }}
+          TIMEZONE: ${{ vars.TIMEZONE || 'Asia/Kolkata' }}
         run: |
-          curl -sf -X POST "${{ secrets.APP_SYNC_URL }}" \
-            -H "X-Sync-Token: ${{ secrets.SECRET_SYNC_TOKEN }}"
+          attempt=1
+          max_attempts=2
+          until python -m worker.sync --time-budget-seconds 240; do
+            exit_code=$?
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "Worker failed after ${attempt} attempts (exit ${exit_code})" >&2
+              exit "$exit_code"
+            fi
+            echo "Worker failed (attempt ${attempt}, exit ${exit_code}); retrying in 5s..." >&2
+            attempt=$((attempt + 1))
+            sleep 5
+          done

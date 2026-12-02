@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-import time
 from datetime import datetime
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
@@ -18,6 +18,10 @@ from .database import to_utc_iso
 from .prefilter import RawMessage, format_batch_for_llm
 
 logger = logging.getLogger(__name__)
+
+
+class InvalidGeminiKeyError(RuntimeError):
+    """Raised when Gemini rejects the caller's API key permanently."""
 
 
 class ExtractedUpdate(BaseModel):
@@ -256,13 +260,29 @@ def normalize_extracted_updates(
     return normalized
 
 
-def extract_updates_from_batch(
+def _is_invalid_key_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    markers = (
+        "api_key_invalid",
+        "api key not valid",
+        "invalid api key",
+        "permission_denied",
+        "unauthenticated",
+        " 401",
+        "401 ",
+        " 403",
+        "403 ",
+    )
+    return any(m in msg for m in markers)
+
+
+async def extract_updates_from_batch(
     messages: list[RawMessage],
     settings: Settings,
     now: datetime | None = None,
     open_items: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
-    """Send one batched transcript to Gemini Flash and return normalized update dicts + model used."""
+    """Run batched Gemini extraction off the event loop and return normalized updates + model used."""
     new_messages = [m for m in messages if not m.is_context_only]
     if not new_messages:
         return [], "none"
@@ -303,10 +323,20 @@ def extract_updates_from_batch(
     for model_name in models_to_try:
         for attempt in range(2):
             try:
-                result = _call_gemini_with_model(client, model_name, system_prompt, transcript)
+                result = await asyncio.to_thread(
+                    _call_gemini_with_model,
+                    client,
+                    model_name,
+                    system_prompt,
+                    transcript,
+                )
                 used_model = model_name
                 break
             except Exception as exc:
+                if _is_invalid_key_error(exc):
+                    raise InvalidGeminiKeyError(
+                        "Gemini API key was rejected or revoked. Update your API key in Connections."
+                    ) from exc
                 last_error = exc
                 err_str = str(exc).lower()
                 transient_markers = (
@@ -315,9 +345,9 @@ def extract_updates_from_batch(
                     "high demand", "overloaded", "try again later",
                 )
                 if any(marker in err_str for marker in transient_markers):
-                    logger.warning("Gemini transient error on %s (attempt %d): %s", model_name, attempt + 1, exc)
+                    logger.warning("Gemini transient error on %s (attempt %d): %s", model_name, attempt + 1, type(exc).__name__)
                     if attempt == 0:
-                        time.sleep(1.5)
+                        await asyncio.sleep(1.5)
                         continue
                     break
                 raise
@@ -325,7 +355,7 @@ def extract_updates_from_batch(
             break
 
     if result is None:
-        raise RuntimeError(f"Gemini extraction failed: {last_error}")
+        raise RuntimeError(f"Gemini extraction failed: {type(last_error).__name__ if last_error else 'UnknownError'}")
 
     normalized = normalize_extracted_updates(result, messages, group_id=settings.telegram_group_id)
     return normalized, used_model

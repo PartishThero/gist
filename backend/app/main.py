@@ -7,9 +7,9 @@ import logging
 import os
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 from typing import Any, Literal
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -24,7 +24,6 @@ from .telegram_sync import (
     list_telegram_dialogs,
     revoke_telegram_session,
     start_telegram_login,
-    sync_user_groups,
     verify_telegram_login,
 )
 
@@ -264,9 +263,11 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
                 step=flow["step"],
             )
         except RuntimeError as exc:
+            await asyncio.to_thread(db.delete_telegram_flow, flow["flow_id"], uid)
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Telegram verification failed: {exc}") from exc
+            await asyncio.to_thread(db.delete_telegram_flow, flow["flow_id"], uid)
+            raise HTTPException(status_code=502, detail=f"Telegram verification failed: {type(exc).__name__}") from exc
 
         if res["status"] == "password_required":
             await asyncio.to_thread(
@@ -710,29 +711,48 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Update not found")
         return {"ok": True, "dismissed_id": target_id}
 
+    async def _dispatch_github_sync_workflow() -> bool:
+        if not settings.github_dispatch_token or not settings.github_repo:
+            return False
+        endpoint = (
+            f"https://api.github.com/repos/{settings.github_repo.strip('/')}"
+            "/actions/workflows/sync.yml/dispatches"
+        )
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {settings.github_dispatch_token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        try:
+            inject_client = getattr(app.state, "github_dispatch_http_client", None)
+            if inject_client is not None:
+                resp = await inject_client.post(endpoint, headers=headers, json={"ref": "main"}, timeout=4.0)
+            else:
+                async with httpx.AsyncClient(timeout=4.0) as client:
+                    resp = await client.post(endpoint, headers=headers, json={"ref": "main"})
+            if resp.status_code in (200, 201, 204):
+                return True
+            logger.warning("GitHub workflow_dispatch returned HTTP %s", resp.status_code)
+            return False
+        except Exception as exc:
+            logger.warning("GitHub workflow_dispatch failed: %s", type(exc).__name__)
+            return False
+
     @app.post("/api/sync")
     async def trigger_sync(user: dict[str, Any] = Depends(get_current_user)) -> dict:
         profile = await asyncio.to_thread(_get_or_create_profile, user)
         uid = profile["id"]
-        try:
-            res = await sync_user_groups(db, secret_box, profile, settings)
-            now_iso = datetime.now(timezone.utc).isoformat()
-            await asyncio.to_thread(db.set_state, "last_sync_at", now_iso, user_id=uid)
-            await asyncio.to_thread(db.set_state, "last_sync_error", "", user_id=uid)
-            await asyncio.to_thread(
-                db.set_state,
-                "last_sync_status",
-                f"Synced {res.get('updates_saved', 0)} new, {res.get('superseded_count', 0)} updated across {res.get('groups_synced', 0)} group(s)",
-                user_id=uid,
-            )
-            return {"ok": True, **res, "last_sync_at": now_iso}
-        except RuntimeError as exc:
-            await asyncio.to_thread(db.set_state, "last_sync_error", str(exc), user_id=uid)
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except Exception as exc:
-            logger.exception("Manual sync failed for user %s", uid)
-            await asyncio.to_thread(db.set_state, "last_sync_error", str(exc), user_id=uid)
-            raise HTTPException(status_code=500, detail=f"Sync failed: {exc}") from exc
+        job, created = await asyncio.to_thread(db.enqueue_sync_job, uid)
+        dispatched = False
+        if job.get("status") == "queued":
+            dispatched = await _dispatch_github_sync_workflow()
+        return {
+            "ok": True,
+            "job": job,
+            "status": job.get("status", "queued"),
+            "created": created,
+            "dispatched": dispatched,
+        }
 
     dist_dir = PROJECT_ROOT / "frontend" / "dist"
     if not os.getenv("VERCEL") and dist_dir.exists():

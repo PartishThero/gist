@@ -768,8 +768,10 @@ class Database:
             d["item_count"] = 0
             return d
 
-    def update_group_cursor(
-        self,
+    @staticmethod
+    def _update_group_cursor_in_conn(
+        conn: psycopg.Connection[dict[str, Any]],
+        *,
         group_id: str,
         user_id: str,
         last_msg_id: int,
@@ -779,25 +781,44 @@ class Database:
     ) -> None:
         tail_data = json.loads(tail_json) if isinstance(tail_json, str) else tail_json
         synced_dt = parse_dt_utc(synced_at)
+        if resolved_title:
+            conn.execute(
+                """
+                UPDATE public.monitored_groups
+                SET last_msg_id = %s, last_batch_tail = %s, last_synced_at = %s, title = %s
+                WHERE id = %s::uuid AND user_id = %s::uuid
+                """,
+                (last_msg_id, Jsonb(tail_data), synced_dt, resolved_title[:120], group_id, user_id),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE public.monitored_groups
+                SET last_msg_id = %s, last_batch_tail = %s, last_synced_at = %s
+                WHERE id = %s::uuid AND user_id = %s::uuid
+                """,
+                (last_msg_id, Jsonb(tail_data), synced_dt, group_id, user_id),
+            )
+
+    def update_group_cursor(
+        self,
+        group_id: str,
+        user_id: str,
+        last_msg_id: int,
+        tail_json: str | list[dict[str, Any]],
+        synced_at: datetime | str,
+        resolved_title: str | None = None,
+    ) -> None:
         with self.user_transaction(user_id) as conn:
-            if resolved_title:
-                conn.execute(
-                    """
-                    UPDATE public.monitored_groups
-                    SET last_msg_id = %s, last_batch_tail = %s, last_synced_at = %s, title = %s
-                    WHERE id = %s::uuid AND user_id = %s::uuid
-                    """,
-                    (last_msg_id, Jsonb(tail_data), synced_dt, resolved_title[:120], group_id, user_id),
-                )
-            else:
-                conn.execute(
-                    """
-                    UPDATE public.monitored_groups
-                    SET last_msg_id = %s, last_batch_tail = %s, last_synced_at = %s
-                    WHERE id = %s::uuid AND user_id = %s::uuid
-                    """,
-                    (last_msg_id, Jsonb(tail_data), synced_dt, group_id, user_id),
-                )
+            self._update_group_cursor_in_conn(
+                conn,
+                group_id=group_id,
+                user_id=user_id,
+                last_msg_id=last_msg_id,
+                tail_json=tail_json,
+                synced_at=synced_at,
+                resolved_title=resolved_title,
+            )
 
     # ------------------------------------------------------------------
     # Per-User State & Usage Tracking
@@ -867,6 +888,66 @@ class Database:
                 "messages_today": int(row["messages_processed"]) if row else 0,
             }
 
+    def reserve_gemini_quota(
+        self,
+        *,
+        user_id: str,
+        tz_name: str = "Asia/Kolkata",
+        daily_limit: int = 250,
+        messages_inc: int = 0,
+    ) -> tuple[bool, int]:
+        """Atomically reserve 1 Gemini request against the user's local-date daily limit."""
+        usage_date = datetime.now(timezone.utc).astimezone(ZoneInfo(tz_name)).date()
+        limit = max(0, int(daily_limit))
+        msg_inc = max(0, int(messages_inc))
+        with self.user_transaction(user_id) as conn:
+            row = conn.execute(
+                """
+                INSERT INTO public.user_api_usage (user_id, usage_date, requests_count, messages_processed)
+                SELECT %s::uuid, %s, 1, %s
+                WHERE %s >= 1
+                ON CONFLICT (user_id, usage_date) DO UPDATE SET
+                    requests_count = public.user_api_usage.requests_count + 1,
+                    messages_processed = public.user_api_usage.messages_processed + EXCLUDED.messages_processed
+                WHERE public.user_api_usage.requests_count < %s
+                RETURNING requests_count
+                """,
+                (user_id, usage_date, msg_inc, limit, limit),
+            ).fetchone()
+            if row is not None:
+                return True, int(row["requests_count"])
+
+            cur = conn.execute(
+                """
+                SELECT requests_count FROM public.user_api_usage
+                WHERE user_id = %s::uuid AND usage_date = %s
+                """,
+                (user_id, usage_date),
+            ).fetchone()
+            return False, int(cur["requests_count"]) if cur else 0
+
+    def mark_telegram_needs_reauth(self, user_id: str, error_msg: str) -> None:
+        with self.user_transaction(user_id) as conn:
+            conn.execute(
+                """
+                UPDATE public.telegram_connections
+                SET status = 'needs_reauth', last_error = %s, updated_at = now()
+                WHERE user_id = %s::uuid
+                """,
+                (error_msg[:500], user_id),
+            )
+
+    def mark_gemini_key_invalid(self, user_id: str, error_msg: str) -> None:
+        with self.user_transaction(user_id) as conn:
+            conn.execute(
+                """
+                UPDATE public.user_secrets
+                SET gemini_key_status = 'invalid', last_error = %s, updated_at = now()
+                WHERE user_id = %s::uuid
+                """,
+                (error_msg[:500], user_id),
+            )
+
     def has_real_updates(self, *, user_id: str) -> bool:
         with self.user_transaction(user_id) as conn:
             row = conn.execute(
@@ -880,18 +961,18 @@ class Database:
             return row is not None
 
     # ------------------------------------------------------------------
-    # Updates CRUD, Atomic Upsert & Supersede
+    # Updates CRUD, Atomic Upsert, Supersede & Atomic Chunk Commits
     # ------------------------------------------------------------------
 
-    def upsert_update(
+    def _upsert_update_in_conn(
         self,
+        conn: psycopg.Connection[dict[str, Any]],
         item: dict[str, Any],
         *,
         user_id: str,
         group_id: str | None = None,
         group_title: str | None = None,
     ) -> str | None:
-        """Atomically insert or update an update row without overwriting edited or dismissed rows."""
         now_dt = datetime.now(timezone.utc)
         gid = group_id if group_id is not None else item.get("group_id")
         gtitle = (group_title if group_title is not None else item.get("group_title", "")) or ""
@@ -940,62 +1021,191 @@ class Database:
             )
         )
 
+        row = conn.execute(
+            f"""
+            INSERT INTO public.updates (
+                user_id, group_id, group_title,
+                section, tag, kind, subject, title, summary, urgency,
+                due_date, due_time, confidence, supersedes_id,
+                sender_name, sender_role, primary_msg_id, source, source_msg_ids,
+                attachment_name, original_excerpt, telegram_link,
+                status, is_demo, is_personal, first_seen_at, history,
+                msg_timestamp, created_at
+            ) VALUES (
+                %s::uuid, %s::uuid, %s,
+                %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s,
+                %s, %s, %s, %s, %s,
+                %s, %s, %s,
+                %s, %s, %s, %s, %s,
+                %s, %s
+            )
+            {conflict_clause}
+            RETURNING id
+            """,
+            (
+                user_id,
+                gid,
+                gtitle,
+                item["section"],
+                item.get("tag", subject.upper()[:10]),
+                kind,
+                subject,
+                item["title"],
+                item.get("summary", ""),
+                int(item.get("urgency", 3)),
+                due_date,
+                due_time,
+                float(item.get("confidence", 1.0)),
+                item.get("supersedes_id"),
+                item.get("sender_name", ""),
+                item.get("sender_role", ""),
+                primary_msg_id,
+                source,
+                Jsonb(sources),
+                item.get("attachment_name", ""),
+                item.get("original_excerpt", ""),
+                item.get("telegram_link", ""),
+                item.get("status", "active"),
+                is_demo,
+                bool(item.get("is_personal", False)),
+                first_seen,
+                Jsonb(history),
+                msg_ts,
+                now_dt,
+            ),
+        ).fetchone()
+        return str(row["id"]) if row else None
+
+    def upsert_update(
+        self,
+        item: dict[str, Any],
+        *,
+        user_id: str,
+        group_id: str | None = None,
+        group_title: str | None = None,
+    ) -> str | None:
+        """Atomically insert or update an update row without overwriting edited or dismissed rows."""
         with self.user_transaction(user_id) as conn:
-            row = conn.execute(
-                f"""
-                INSERT INTO public.updates (
-                    user_id, group_id, group_title,
-                    section, tag, kind, subject, title, summary, urgency,
-                    due_date, due_time, confidence, supersedes_id,
-                    sender_name, sender_role, primary_msg_id, source, source_msg_ids,
-                    attachment_name, original_excerpt, telegram_link,
-                    status, is_demo, is_personal, first_seen_at, history,
-                    msg_timestamp, created_at
-                ) VALUES (
-                    %s::uuid, %s::uuid, %s,
-                    %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s,
-                    %s, %s, %s,
-                    %s, %s, %s, %s, %s,
-                    %s, %s
-                )
-                {conflict_clause}
-                RETURNING id
+            return self._upsert_update_in_conn(
+                conn,
+                item,
+                user_id=user_id,
+                group_id=group_id,
+                group_title=group_title,
+            )
+
+    def _apply_supersede_in_conn(
+        self,
+        conn: psycopg.Connection[dict[str, Any]],
+        target_id: str,
+        patch: dict[str, Any],
+        source_msg_id: int,
+        change_note: str = "",
+        *,
+        user_id: str,
+    ) -> dict[str, Any] | None:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        row = conn.execute(
+            """
+            SELECT * FROM public.updates
+            WHERE id = %s::uuid AND user_id = %s::uuid AND dismissed_at IS NULL
+            FOR UPDATE
+            """,
+            (target_id, user_id),
+        ).fetchone()
+        if not row:
+            return None
+
+        existing = self._row_to_dict(row)
+        history = list(existing.get("history") or [])
+        if any(h.get("source_msg_id") == source_msg_id for h in history):
+            return existing
+
+        new_due_date = (
+            _coerce_date(patch.get("due_date"))
+            if patch.get("due_date") is not None
+            else _coerce_date(existing.get("due_date"))
+        )
+        new_due_time = (
+            _coerce_time(patch.get("due_time"))
+            if patch.get("due_time") is not None
+            else _coerce_time(existing.get("due_time"))
+        )
+        new_title = patch.get("title") or existing["title"]
+        new_summary = patch.get("summary") or existing["summary"]
+        new_due_str = new_due_date.isoformat() if new_due_date else None
+        new_time_str = new_due_time.strftime("%H:%M") if new_due_time else None
+
+        note = change_note.strip() or (
+            f"Updated due date from {existing.get('due_date') or 'undated'} to {new_due_str}"
+            if new_due_str != existing.get("due_date")
+            else "Updated from follow-up message"
+        )
+
+        if existing["edited_by_user"]:
+            suggestion = {
+                "title": new_title,
+                "summary": new_summary,
+                "due_date": new_due_str,
+                "due_time": new_time_str,
+                "urgency": int(patch.get("urgency", existing["urgency"])),
+                "note": note,
+                "source_msg_id": source_msg_id,
+                "detected_at": now_iso,
+            }
+            updated = conn.execute(
+                """
+                UPDATE public.updates SET suggested_change = %s
+                WHERE id = %s::uuid AND user_id = %s::uuid
+                RETURNING *
                 """,
-                (
-                    user_id,
-                    gid,
-                    gtitle,
-                    item["section"],
-                    item.get("tag", subject.upper()[:10]),
-                    kind,
-                    subject,
-                    item["title"],
-                    item.get("summary", ""),
-                    int(item.get("urgency", 3)),
-                    due_date,
-                    due_time,
-                    float(item.get("confidence", 1.0)),
-                    item.get("supersedes_id"),
-                    item.get("sender_name", ""),
-                    item.get("sender_role", ""),
-                    primary_msg_id,
-                    source,
-                    Jsonb(sources),
-                    item.get("attachment_name", ""),
-                    item.get("original_excerpt", ""),
-                    item.get("telegram_link", ""),
-                    item.get("status", "active"),
-                    is_demo,
-                    bool(item.get("is_personal", False)),
-                    first_seen,
-                    Jsonb(history),
-                    msg_ts,
-                    now_dt,
-                ),
+                (Jsonb(suggestion), target_id, user_id),
             ).fetchone()
-            return str(row["id"]) if row else None
+            return self._row_to_dict(updated) if updated else None
+
+        history.append(
+            {
+                "changed_at": now_iso,
+                "note": note,
+                "old_title": existing["title"],
+                "old_due_date": existing.get("due_date"),
+                "old_due_time": existing.get("due_time"),
+                "new_due_date": new_due_str,
+                "new_due_time": new_time_str,
+                "source_msg_id": source_msg_id,
+            }
+        )
+        sources = list(existing.get("source_msg_ids") or [])
+        if source_msg_id not in sources:
+            sources.append(source_msg_id)
+
+        updated = conn.execute(
+            """
+            UPDATE public.updates SET
+                title = %s, summary = %s, urgency = %s,
+                due_date = %s, due_time = %s,
+                subject = %s, kind = %s, source_msg_ids = %s,
+                history = %s, supersedes_id = %s
+            WHERE id = %s::uuid AND user_id = %s::uuid
+            RETURNING *
+            """,
+            (
+                new_title,
+                new_summary,
+                max(existing["urgency"], int(patch.get("urgency", existing["urgency"]))),
+                new_due_date,
+                new_due_time,
+                patch.get("subject") or existing.get("subject"),
+                patch.get("kind") or existing.get("kind"),
+                Jsonb(sources),
+                Jsonb(history),
+                source_msg_id,
+                target_id,
+                user_id,
+            ),
+        ).fetchone()
+        return self._row_to_dict(updated) if updated else None
 
     def apply_supersede(
         self,
@@ -1006,108 +1216,71 @@ class Database:
         *,
         user_id: str,
     ) -> dict[str, Any] | None:
-        now_iso = datetime.now(timezone.utc).isoformat()
         with self.user_transaction(user_id) as conn:
-            row = conn.execute(
-                """
-                SELECT * FROM public.updates
-                WHERE id = %s::uuid AND user_id = %s::uuid AND dismissed_at IS NULL
-                FOR UPDATE
-                """,
-                (target_id, user_id),
-            ).fetchone()
-            if not row:
-                return None
-
-            existing = self._row_to_dict(row)
-            history = list(existing.get("history") or [])
-            if any(h.get("source_msg_id") == source_msg_id for h in history):
-                return existing
-
-            new_due_date = (
-                _coerce_date(patch.get("due_date"))
-                if patch.get("due_date") is not None
-                else _coerce_date(existing.get("due_date"))
-            )
-            new_due_time = (
-                _coerce_time(patch.get("due_time"))
-                if patch.get("due_time") is not None
-                else _coerce_time(existing.get("due_time"))
-            )
-            new_title = patch.get("title") or existing["title"]
-            new_summary = patch.get("summary") or existing["summary"]
-            new_due_str = new_due_date.isoformat() if new_due_date else None
-            new_time_str = new_due_time.strftime("%H:%M") if new_due_time else None
-
-            note = change_note.strip() or (
-                f"Updated due date from {existing.get('due_date') or 'undated'} to {new_due_str}"
-                if new_due_str != existing.get("due_date")
-                else "Updated from follow-up message"
+            return self._apply_supersede_in_conn(
+                conn,
+                target_id,
+                patch,
+                source_msg_id,
+                change_note=change_note,
+                user_id=user_id,
             )
 
-            if existing["edited_by_user"]:
-                suggestion = {
-                    "title": new_title,
-                    "summary": new_summary,
-                    "due_date": new_due_str,
-                    "due_time": new_time_str,
-                    "urgency": int(patch.get("urgency", existing["urgency"])),
-                    "note": note,
-                    "source_msg_id": source_msg_id,
-                    "detected_at": now_iso,
-                }
-                updated = conn.execute(
-                    """
-                    UPDATE public.updates SET suggested_change = %s
-                    WHERE id = %s::uuid AND user_id = %s::uuid
-                    RETURNING *
-                    """,
-                    (Jsonb(suggestion), target_id, user_id),
-                ).fetchone()
-                return self._row_to_dict(updated) if updated else None
+    def commit_extracted_chunk(
+        self,
+        items: list[dict[str, Any]],
+        *,
+        user_id: str,
+        group_id: str | None,
+        group_title: str,
+        last_msg_id: int,
+        tail_json: str | list[dict[str, Any]],
+        synced_at: datetime | str,
+        resolved_title: str | None = None,
+    ) -> tuple[int, int]:
+        """Persist extracted/superseded items and advance monitored_groups.last_msg_id in one transaction."""
+        updates_saved = 0
+        superseded_count = 0
+        with self.user_transaction(user_id) as conn:
+            for item in items:
+                target_id = item.get("updates_item_id")
+                if target_id:
+                    try:
+                        valid_target = str(uuid.UUID(str(target_id)))
+                    except ValueError:
+                        valid_target = ""
+                    if valid_target:
+                        res = self._apply_supersede_in_conn(
+                            conn,
+                            valid_target,
+                            patch=item,
+                            source_msg_id=int(item["primary_msg_id"]),
+                            change_note=str(item.get("change_note") or ""),
+                            user_id=user_id,
+                        )
+                        if res is not None:
+                            superseded_count += 1
+                            continue
+                if self._upsert_update_in_conn(
+                    conn,
+                    item,
+                    user_id=user_id,
+                    group_id=group_id,
+                    group_title=group_title,
+                ) is not None:
+                    updates_saved += 1
 
-            history.append(
-                {
-                    "changed_at": now_iso,
-                    "note": note,
-                    "old_title": existing["title"],
-                    "old_due_date": existing.get("due_date"),
-                    "old_due_time": existing.get("due_time"),
-                    "new_due_date": new_due_str,
-                    "new_due_time": new_time_str,
-                    "source_msg_id": source_msg_id,
-                }
-            )
-            sources = list(existing.get("source_msg_ids") or [])
-            if source_msg_id not in sources:
-                sources.append(source_msg_id)
-
-            updated = conn.execute(
-                """
-                UPDATE public.updates SET
-                    title = %s, summary = %s, urgency = %s,
-                    due_date = %s, due_time = %s,
-                    subject = %s, kind = %s, source_msg_ids = %s,
-                    history = %s, supersedes_id = %s
-                WHERE id = %s::uuid AND user_id = %s::uuid
-                RETURNING *
-                """,
-                (
-                    new_title,
-                    new_summary,
-                    max(existing["urgency"], int(patch.get("urgency", existing["urgency"]))),
-                    new_due_date,
-                    new_due_time,
-                    patch.get("subject") or existing.get("subject"),
-                    patch.get("kind") or existing.get("kind"),
-                    Jsonb(sources),
-                    Jsonb(history),
-                    source_msg_id,
-                    target_id,
-                    user_id,
-                ),
-            ).fetchone()
-            return self._row_to_dict(updated) if updated else None
+            if group_id is not None:
+                self._update_group_cursor_in_conn(
+                    conn,
+                    group_id=group_id,
+                    user_id=user_id,
+                    last_msg_id=last_msg_id,
+                    tail_json=tail_json,
+                    synced_at=synced_at,
+                    resolved_title=resolved_title,
+                )
+        return updates_saved, superseded_count
 
     def accept_suggested_change(self, update_id: str, *, user_id: str) -> dict[str, Any] | None:
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -2133,6 +2306,271 @@ class Database:
             }
             for it in ranked
         ]
+
+    # ------------------------------------------------------------------
+    # Sync Jobs Queue & Distributed Leases
+    # ------------------------------------------------------------------
+
+    def get_worker_profile(self, user_id: str) -> dict[str, Any] | None:
+        with self.worker_transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM public.profiles WHERE id = %s::uuid",
+                (user_id,),
+            ).fetchone()
+            return self._profile_to_dict(row) if row else None
+
+    def enqueue_sync_job(self, user_id: str) -> tuple[dict[str, Any], bool]:
+        """Enqueue a sync job unless the user already has a queued or running job."""
+        with self.user_transaction(user_id) as conn:
+            existing = conn.execute(
+                """
+                SELECT * FROM public.sync_jobs
+                WHERE user_id = %s::uuid AND status IN ('queued', 'running')
+                ORDER BY requested_at DESC
+                LIMIT 1
+                """,
+                (user_id,),
+            ).fetchone()
+            if existing:
+                return self._normalize_row(existing), False
+
+            inserted = conn.execute(
+                """
+                INSERT INTO public.sync_jobs (user_id, status, requested_at)
+                VALUES (%s::uuid, 'queued', now())
+                ON CONFLICT (user_id) WHERE status IN ('queued', 'running') DO NOTHING
+                RETURNING *
+                """,
+                (user_id,),
+            ).fetchone()
+            if inserted:
+                return self._normalize_row(inserted), True
+
+            raced = conn.execute(
+                """
+                SELECT * FROM public.sync_jobs
+                WHERE user_id = %s::uuid AND status IN ('queued', 'running')
+                ORDER BY requested_at DESC
+                LIMIT 1
+                """,
+                (user_id,),
+            ).fetchone()
+            assert raced is not None
+            return self._normalize_row(raced), False
+
+    def get_latest_sync_job(self, user_id: str) -> dict[str, Any] | None:
+        with self.user_transaction(user_id) as conn:
+            row = conn.execute(
+                """
+                SELECT id, user_id, status, requested_at, started_at, finished_at,
+                       last_error, cursor_group_id, result_summary, attempts, created_at
+                FROM public.sync_jobs
+                WHERE user_id = %s::uuid
+                ORDER BY requested_at DESC
+                LIMIT 1
+                """,
+                (user_id,),
+            ).fetchone()
+            return self._normalize_row(row) if row else None
+
+    def enqueue_scheduled_sync_jobs(self) -> int:
+        """Enqueue jobs for every eligible user with active Telegram + valid Gemini + enabled group."""
+        with self.worker_transaction() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO public.sync_jobs (user_id, status, requested_at)
+                SELECT DISTINCT p.id, 'queued', now()
+                FROM public.profiles p
+                JOIN public.telegram_connections tc ON tc.user_id = p.id
+                JOIN public.user_secrets us ON us.user_id = p.id
+                JOIN public.monitored_groups mg ON mg.user_id = p.id
+                WHERE tc.status = 'active'
+                  AND tc.telegram_api_id IS NOT NULL
+                  AND tc.telegram_api_hash_enc <> ''
+                  AND tc.telegram_session_string_enc <> ''
+                  AND us.gemini_key_status <> 'invalid'
+                  AND us.gemini_api_key_enc <> ''
+                  AND mg.enabled = true
+                ON CONFLICT (user_id) WHERE status IN ('queued', 'running') DO NOTHING
+                """
+            )
+            return int(cur.rowcount or 0)
+
+    def reap_stuck_jobs_and_leases(
+        self,
+        *,
+        stale_running_seconds: int = 360,
+        max_attempts: int = 5,
+    ) -> dict[str, int]:
+        """Delete expired leases and reset stuck running jobs past TTL."""
+        ttl_secs = max(5, int(stale_running_seconds))
+        attempts_cap = max(1, int(max_attempts))
+        with self.worker_transaction() as conn:
+            del_cur = conn.execute("DELETE FROM public.sync_leases WHERE expires_at <= now()")
+            stuck_cur = conn.execute(
+                """
+                UPDATE public.sync_jobs j
+                SET status = CASE WHEN j.attempts >= %s THEN 'failed' ELSE 'queued' END,
+                    finished_at = CASE WHEN j.attempts >= %s THEN now() ELSE NULL END,
+                    started_at = CASE WHEN j.attempts >= %s THEN j.started_at ELSE NULL END,
+                    last_error = CASE
+                        WHEN j.attempts >= %s THEN 'Exceeded maximum sync worker attempts after stale lease'
+                        ELSE 'Reclaimed after expired worker lease'
+                    END
+                WHERE j.status = 'running'
+                  AND (
+                      j.started_at IS NULL
+                      OR j.started_at < now() - make_interval(secs => %s)
+                      OR NOT EXISTS (
+                          SELECT 1 FROM public.sync_leases l
+                          WHERE l.lease_key = ('user:' || j.user_id::text)
+                            AND l.expires_at > now()
+                      )
+                  )
+                """,
+                (attempts_cap, attempts_cap, attempts_cap, attempts_cap, ttl_secs),
+            )
+            return {
+                "leases_deleted": int(del_cur.rowcount or 0),
+                "jobs_reset": int(stuck_cur.rowcount or 0),
+            }
+
+    def claim_next_sync_job(self, holder_id: str, *, lease_ttl_seconds: int = 120) -> dict[str, Any] | None:
+        """Atomically claim the next queued sync job using SKIP LOCKED and acquire a user lease."""
+        ttl = max(5, int(lease_ttl_seconds))
+        with self.worker_transaction() as conn:
+            row = conn.execute(
+                """
+                SELECT j.*
+                FROM public.sync_jobs j
+                WHERE j.status = 'queued'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM public.sync_leases l
+                      WHERE l.lease_key = ('user:' || j.user_id::text)
+                        AND l.expires_at > now()
+                  )
+                ORDER BY j.requested_at ASC, j.created_at ASC, j.id ASC
+                FOR UPDATE OF j SKIP LOCKED
+                LIMIT 1
+                """
+            ).fetchone()
+            if not row:
+                return None
+
+            uid = str(row["user_id"])
+            lease_key = f"user:{uid}"
+            lease_row = conn.execute(
+                """
+                INSERT INTO public.sync_leases (
+                    lease_key, user_id, holder_id, acquired_at, heartbeat_at, expires_at
+                ) VALUES (
+                    %s, %s::uuid, %s, now(), now(), now() + make_interval(secs => %s)
+                )
+                ON CONFLICT (lease_key) DO UPDATE SET
+                    user_id = EXCLUDED.user_id,
+                    holder_id = EXCLUDED.holder_id,
+                    acquired_at = now(),
+                    heartbeat_at = now(),
+                    expires_at = EXCLUDED.expires_at
+                WHERE public.sync_leases.expires_at <= now()
+                RETURNING lease_key
+                """,
+                (lease_key, uid, holder_id, ttl),
+            ).fetchone()
+            if not lease_row:
+                return None
+
+            claimed = conn.execute(
+                """
+                UPDATE public.sync_jobs
+                SET status = 'running',
+                    started_at = now(),
+                    finished_at = NULL,
+                    attempts = attempts + 1
+                WHERE id = %s::uuid
+                RETURNING *
+                """,
+                (row["id"],),
+            ).fetchone()
+            assert claimed is not None
+            out = self._normalize_row(claimed)
+            out["lease_key"] = lease_key
+            return out
+
+    def heartbeat_sync_lease(self, lease_key: str, holder_id: str, *, lease_ttl_seconds: int = 120) -> bool:
+        ttl = max(5, int(lease_ttl_seconds))
+        with self.worker_transaction() as conn:
+            cur = conn.execute(
+                """
+                UPDATE public.sync_leases
+                SET heartbeat_at = now(),
+                    expires_at = now() + make_interval(secs => %s)
+                WHERE lease_key = %s AND holder_id = %s
+                """,
+                (ttl, lease_key, holder_id),
+            )
+            return bool(cur.rowcount)
+
+    def release_sync_lease(self, lease_key: str, holder_id: str) -> None:
+        with self.worker_transaction() as conn:
+            conn.execute(
+                "DELETE FROM public.sync_leases WHERE lease_key = %s AND holder_id = %s",
+                (lease_key, holder_id),
+            )
+
+    def requeue_sync_job_at_cursor(
+        self,
+        job_id: str,
+        *,
+        cursor_group_id: str | None,
+        last_error: str = "",
+        result_summary: dict[str, Any] | None = None,
+    ) -> None:
+        with self.worker_transaction() as conn:
+            conn.execute(
+                """
+                UPDATE public.sync_jobs
+                SET status = 'queued',
+                    started_at = NULL,
+                    cursor_group_id = %s::uuid,
+                    last_error = %s,
+                    result_summary = %s
+                WHERE id = %s::uuid
+                """,
+                (
+                    cursor_group_id,
+                    last_error[:500],
+                    Jsonb(result_summary or {}),
+                    job_id,
+                ),
+            )
+
+    def finish_sync_job(
+        self,
+        job_id: str,
+        *,
+        status: str,
+        last_error: str = "",
+        result_summary: dict[str, Any] | None = None,
+    ) -> None:
+        with self.worker_transaction() as conn:
+            conn.execute(
+                """
+                UPDATE public.sync_jobs
+                SET status = %s,
+                    finished_at = now(),
+                    cursor_group_id = NULL,
+                    last_error = %s,
+                    result_summary = %s
+                WHERE id = %s::uuid
+                """,
+                (
+                    status,
+                    last_error[:500],
+                    Jsonb(result_summary or {}),
+                    job_id,
+                ),
+            )
 
     # ------------------------------------------------------------------
     # Row Normalization

@@ -629,18 +629,39 @@ export default function App() {
     }
   }
 
+  const activeSyncJobStatus = statusInfo?.sync_job?.status
+  const isSyncBusy = syncing || activeSyncJobStatus === 'queued' || activeSyncJobStatus === 'running'
+
+  useEffect(() => {
+    if (!authInfo.authenticated || recoveryPending) return
+    if (activeSyncJobStatus !== 'queued' && activeSyncJobStatus !== 'running') return
+    const interval = window.setInterval(() => {
+      fetchData()
+    }, 2500)
+    const cap = window.setTimeout(() => {
+      window.clearInterval(interval)
+    }, 120000)
+    return () => {
+      window.clearInterval(interval)
+      window.clearTimeout(cap)
+    }
+  }, [authInfo.authenticated, recoveryPending, activeSyncJobStatus, fetchData])
+
   const handleSyncNow = useCallback(async () => {
     setSyncing(true)
     try {
       const res = await apiFetch('/api/sync', { method: 'POST' })
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         showToast(data.detail || 'Sync failed')
         await fetchData()
         return
       }
+      const st = data.status || data.job?.status || 'queued'
       showToast(
-        `Synced ${data.fetched} msgs → ${data.updates_saved} new, ${data.superseded_count || 0} updated`
+        st === 'running'
+          ? 'Sync is already running in the background…'
+          : 'Sync queued — updating in the background…'
       )
       await fetchData()
     } catch {
@@ -910,7 +931,7 @@ export default function App() {
               onClick={handleSyncNow}
               className="w-10 h-10 rounded-xl flex items-center justify-center text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
             >
-              <RefreshCw className={`w-[18px] h-[18px] ${syncing ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-[18px] h-[18px] ${isSyncBusy ? 'animate-spin' : ''}`} />
             </button>
 
             <button
@@ -1039,12 +1060,16 @@ export default function App() {
 
               <button
                 type="button"
-                disabled={syncing}
+                disabled={isSyncBusy}
                 onClick={handleSyncNow}
                 className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-[#111827] px-3.5 py-2 text-[13px] font-medium text-white hover:bg-[#1E293B] active:scale-[0.97] disabled:opacity-60 transition-[background-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
-                {syncing ? 'Syncing…' : 'Sync now'}
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                {activeSyncJobStatus === 'queued'
+                  ? 'Queued…'
+                  : isSyncBusy
+                    ? 'Syncing…'
+                    : 'Sync now'}
               </button>
 
               <button
@@ -1058,23 +1083,70 @@ export default function App() {
             </div>
           </header>
 
-          {statusInfo?.last_error && (
+          {(activeSyncJobStatus === 'queued' || activeSyncJobStatus === 'running') && (
+            <div
+              role="status"
+              className="mt-3 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] px-3.5 py-2 text-[12.5px] font-medium text-[#1D4ED8] flex items-center gap-2"
+            >
+              <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+              <span>
+                {activeSyncJobStatus === 'queued'
+                  ? 'Sync queued — waiting for worker…'
+                  : 'Sync running in background — fetching latest group messages…'}
+              </span>
+            </div>
+          )}
+
+          {(statusInfo?.telegram_status === 'needs_reauth' || activeSyncJobStatus === 'needs_reauth') && (
             <div
               role="alert"
               className="mt-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-[13px] text-[#991B1B] flex items-center justify-between gap-2"
             >
-              <span>Last sync failed: {statusInfo.last_error}</span>
+              <span>
+                Telegram session expired or was revoked. Reconnect Telegram in Connections to resume sync.
+              </span>
               <button
                 type="button"
-                onClick={handleSyncNow}
+                onClick={() => setConnectionsOpen(true)}
                 className="shrink-0 rounded-lg bg-white border border-[#FCA5A5] px-2.5 py-1 text-[12px] font-medium text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
               >
-                Retry
+                Reconnect Telegram
               </button>
             </div>
           )}
 
-          {statusInfo && statusInfo.gemini_quota_pct >= 80 && (
+          {(activeSyncJobStatus === 'quota_reached' || (statusInfo && statusInfo.gemini_quota_pct >= 100)) && (
+            <div
+              role="status"
+              className="mt-3 rounded-xl bg-[#FFFBEB] border border-[#F59E0B]/70 px-3.5 py-2.5 text-[12.5px] font-medium text-[#B45309] flex items-center gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                Daily Gemini quota reached ({statusInfo?.gemini_quota_pct ?? 100}% used). Sync paused until tomorrow.
+              </span>
+            </div>
+          )}
+
+          {statusInfo?.last_error &&
+            statusInfo?.telegram_status !== 'needs_reauth' &&
+            activeSyncJobStatus !== 'needs_reauth' &&
+            activeSyncJobStatus !== 'quota_reached' && (
+              <div
+                role="alert"
+                className="mt-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-[13px] text-[#991B1B] flex items-center justify-between gap-2"
+              >
+                <span>Last sync failed: {statusInfo.last_error}</span>
+                <button
+                  type="button"
+                  onClick={handleSyncNow}
+                  className="shrink-0 rounded-lg bg-white border border-[#FCA5A5] px-2.5 py-1 text-[12px] font-medium text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+          {statusInfo && statusInfo.gemini_quota_pct >= 80 && statusInfo.gemini_quota_pct < 100 && activeSyncJobStatus !== 'quota_reached' && (
             <div
               role="status"
               className="mt-3 rounded-xl bg-[#FFFBEB] border border-[#F59E0B]/60 px-3.5 py-2 text-[12.5px] font-medium text-[#B45309] flex items-center gap-2"
@@ -1415,7 +1487,7 @@ export default function App() {
           onClick={handleSyncNow}
           className="min-h-[44px] px-3 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium text-[#475569] cursor-pointer"
         >
-          <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <RefreshCw className={`w-4 h-4 ${isSyncBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
           <span>Sync</span>
         </button>
         <button

@@ -737,4 +737,120 @@ describe('Supabase AuthScreen, apiFetch refresh/no-loop & SettingsDrawer control
       expect(onAccountDeleted).toHaveBeenCalledTimes(1)
     })
   })
+
+  it('queues POST /api/sync and renders queued, running, needs_reauth, and quota_reached states', async () => {
+    const { client } = createMockSupabaseClient('sync-token')
+    setSupabaseClientForTest(client)
+
+    let jobStatus: 'succeeded' | 'queued' | 'running' | 'needs_reauth' | 'quota_reached' = 'succeeded'
+    let telegramStatus: 'active' | 'needs_reauth' = 'active'
+    let quotaPct = 10
+
+    const makeBootstrap = () => ({
+      ok: true,
+      items: [],
+      total: 0,
+      counts: {
+        academic: 0,
+        events: 0,
+        lost_found: 0,
+        all: 0,
+        done: 0,
+        past: 0,
+        urgent: 0,
+        overdue: 0,
+        old_overdue_count: 0,
+        due_today: 0,
+        undated: 0,
+        new_since_last_visit: 0,
+        subjects: [],
+        senders: [],
+        event_dates: [],
+        date_meta: {},
+      },
+      status: {
+        ok: true,
+        user: {
+          id: 'u-sync',
+          email: 'sync@campus.edu',
+          identifier: 'sync@campus.edu',
+          display_name: 'Sync',
+          timezone: 'Asia/Kolkata',
+          telegram_connected: telegramStatus === 'active',
+          telegram_status: telegramStatus,
+          telegram_phone_hint: '+919••••000',
+          telegram_display_name: 'Sync',
+          gemini_configured: true,
+          gemini_key_hint: 'AIza••••xyz',
+          gemini_key_status: 'active',
+        },
+        group_title: 'Studio',
+        timezone: 'Asia/Kolkata',
+        info_archive_days: 7,
+        telegram_configured: telegramStatus === 'active',
+        telegram_status: telegramStatus,
+        gemini_configured: true,
+        gemini_model: 'gemini-2.5-flash',
+        gemini_daily_limit: 250,
+        gemini_quota_pct: quotaPct,
+        batch_interval_minutes: 12,
+        batch_max_messages: 30,
+        monitored_groups: [],
+        monitored_groups_count: 0,
+        last_synced_at: '',
+        last_sync_at: '',
+        last_error: '',
+        last_sync_status: 'Ready',
+        sync_job: {
+          id: 'job-1',
+          status: jobStatus,
+          requested_at: '2026-12-02T07:00:00Z',
+          started_at: null,
+          finished_at: null,
+          last_error: '',
+        },
+        new_since_last_visit: 0,
+        has_real_data: false,
+        requests_today: 1,
+        messages_today: 2,
+      },
+    })
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/sync' && init?.method === 'POST') {
+        jobStatus = 'queued'
+        return new Response(
+          JSON.stringify({ ok: true, status: 'queued', job: makeBootstrap().status.sync_job }),
+          { status: 200 }
+        )
+      }
+      if (url.startsWith('/api/bootstrap')) {
+        return new Response(JSON.stringify(makeBootstrap()), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<App />)
+
+    const syncBtn = await screen.findByRole('button', { name: /Sync now/i })
+    fireEvent.click(syncBtn)
+    expect(await screen.findByText(/Sync queued — waiting for worker/i)).toBeInTheDocument()
+
+    jobStatus = 'running'
+    fireEvent(window, new Event('focus'))
+    expect(await screen.findByText(/Sync running in background/i)).toBeInTheDocument()
+
+    jobStatus = 'needs_reauth'
+    telegramStatus = 'needs_reauth'
+    fireEvent(window, new Event('focus'))
+    expect(await screen.findByText(/Telegram session expired or was revoked/i)).toBeInTheDocument()
+
+    jobStatus = 'quota_reached'
+    telegramStatus = 'active'
+    quotaPct = 100
+    fireEvent(window, new Event('focus'))
+    expect(await screen.findByText(/Daily Gemini quota reached/i)).toBeInTheDocument()
+  })
 })
