@@ -13,6 +13,7 @@ import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MIGRATION_PATH = PROJECT_ROOT / "supabase" / "migrations" / "20261202064000_init_schema.sql"
+MIGRATIONS = sorted((PROJECT_ROOT / "supabase" / "migrations").glob("*.sql"))
 
 
 def _find_pg_bin(name: str) -> str | None:
@@ -126,12 +127,16 @@ def pg_url(tmp_path: Path):
         )
 
 
+def _apply_all_migrations(pg_url: str) -> None:
+    for mig in MIGRATIONS:
+        res = _run_psql_file(pg_url, mig)
+        assert res.returncode == 0, f"{mig.name}: {res.stderr}"
+
+
 def test_phase1_migration_idempotent_roles_rls_and_constraints(pg_url: str):
-    # 1. Run migration twice to prove idempotency
-    first = _run_psql_file(pg_url, MIGRATION_PATH)
-    assert first.returncode == 0, first.stderr
-    second = _run_psql_file(pg_url, MIGRATION_PATH)
-    assert second.returncode == 0, second.stderr
+    # 1. Run all migrations twice to prove idempotency
+    _apply_all_migrations(pg_url)
+    _apply_all_migrations(pg_url)
 
     # 2. Verify app_backend and app_worker are non-superuser, NOBYPASSRLS, non-owners
     roles_res = _run_psql(
@@ -289,9 +294,22 @@ def test_phase1_migration_idempotent_roles_rls_and_constraints(pg_url: str):
 
 
 def test_phase1_security_and_performance_advisor_invariants(pg_url: str):
-    """Verify RLS enabled/forced, zero public/anon/auth grants, and all FKs have full indexes."""
-    first = _run_psql_file(pg_url, MIGRATION_PATH)
-    assert first.returncode == 0, first.stderr
+    """Verify RLS enabled/forced, zero public/anon/auth grants, initplan RLS leaf, and all FKs indexed."""
+    _apply_all_migrations(pg_url)
+
+    # Every backend_*_isolation RLS policy must wrap current_setting(...) directly in (SELECT current_setting(...))
+    initplan_check = _run_psql(
+        pg_url,
+        """
+        SELECT policyname || ':' || COALESCE(qual, '')
+        FROM pg_policies
+        WHERE schemaname = 'public'
+          AND policyname LIKE 'backend_%_isolation'
+          AND position('SELECT current_setting(' in COALESCE(qual, '')) = 0;
+        """,
+    )
+    assert initplan_check.returncode == 0, initplan_check.stderr
+    assert initplan_check.stdout.strip() == ""
 
     # Every public table must have RLS enabled AND forced
     rls_check = _run_psql(
@@ -348,8 +366,7 @@ def test_phase1_supabase_db_lint_passes(pg_url: str):
     if not supabase_bin:
         pytest.skip("supabase CLI not installed")
 
-    first = _run_psql_file(pg_url, MIGRATION_PATH)
-    assert first.returncode == 0, first.stderr
+    _apply_all_migrations(pg_url)
 
     ext_check = _run_psql(
         pg_url,
