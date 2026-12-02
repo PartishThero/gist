@@ -40,7 +40,6 @@ export interface AuthUser {
   email?: string
   identifier: string
   display_name: string
-  is_admin?: boolean
   timezone: string
   telegram_connected: boolean
   telegram_status?: 'active' | 'needs_reauth' | 'disconnected'
@@ -49,37 +48,11 @@ export interface AuthUser {
   gemini_configured: boolean
   gemini_key_hint: string
   gemini_key_status?: 'unset' | 'active' | 'invalid'
-  has_recovery_key?: boolean
-}
-
-export interface AdminUserSummary {
-  id: number
-  identifier: string
-  display_name: string
-  is_admin: boolean
-  has_recovery_key: boolean
-  created_at: string
-}
-
-export interface PasswordResetRequestItem {
-  id: number
-  user_id: number
-  identifier: string
-  display_name: string
-  is_admin: boolean
-  status: 'pending' | 'issued' | 'completed' | 'dismissed'
-  note: string
-  created_at: string
-  resolved_at: string | null
 }
 
 export interface AuthMeResponse {
   authenticated: boolean
   user?: AuthUser
-  has_unclaimed_admin?: boolean
-  env_import_available?: boolean
-  group_title?: string
-  update_count?: number
 }
 
 export interface MonitoredGroup {

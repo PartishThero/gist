@@ -1,7 +1,8 @@
-import { Clock, Link2, LogOut, X } from 'lucide-react'
+import { Clock, Download, Link2, LogOut, Trash2, X } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { useState } from 'react'
+import { apiFetch } from '../lib/apiClient'
 import type { StatusInfo } from '../types'
-import { PasswordManagementPanel } from './PasswordManagementPanel'
 
 interface SettingsDrawerProps {
   open: boolean
@@ -9,8 +10,8 @@ interface SettingsDrawerProps {
   showAnalogClock: boolean
   onToggleAnalogClock: (next: boolean) => void
   onOpenConnections: () => void
-  onUpdated: () => void
   onLogout: () => void
+  onAccountDeleted?: () => void
   onClose: () => void
 }
 
@@ -20,11 +21,61 @@ export function SettingsDrawer({
   showAnalogClock,
   onToggleAnalogClock,
   onOpenConnections,
-  onUpdated,
   onLogout,
+  onAccountDeleted,
   onClose,
 }: SettingsDrawerProps) {
   const reduced = useReducedMotion()
+  const [exporting, setExporting] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [accountErr, setAccountErr] = useState<string | null>(null)
+
+  async function handleExportData() {
+    setExporting(true)
+    setAccountErr(null)
+    try {
+      const res = await apiFetch('/api/me/export')
+      if (!res.ok) throw new Error('Could not export account data')
+      const payload = await res.json()
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `gist-export-${new Date().toISOString().slice(0, 10)}.json`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setAccountErr(err instanceof Error ? err.message : 'Export failed')
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  async function handleDeleteAccount() {
+    setDeleting(true)
+    setAccountErr(null)
+    try {
+      const res = await apiFetch('/api/me', { method: 'DELETE' })
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.detail || 'Could not delete account')
+      }
+      setConfirmDelete(false)
+      onClose()
+      if (onAccountDeleted) {
+        onAccountDeleted()
+      } else {
+        onLogout()
+      }
+    } catch (err) {
+      setAccountErr(err instanceof Error ? err.message : 'Account deletion failed')
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   return (
     <AnimatePresence>
@@ -77,7 +128,7 @@ export function SettingsDrawer({
                     {statusInfo?.user?.display_name || 'Your Workspace'}
                   </div>
                   <div className="text-[11.5px] font-mono text-[#475569] truncate">
-                    {statusInfo?.user?.identifier || ''}
+                    {statusInfo?.user?.email || statusInfo?.user?.identifier || ''}
                   </div>
                 </div>
                 <button
@@ -104,13 +155,17 @@ export function SettingsDrawer({
                 <Link2 className="w-3.5 h-3.5" />
                 Manage Telegram, Gemini Key &amp; Groups ({statusInfo?.monitored_groups_count ?? 0})
               </button>
-            </div>
 
-            <PasswordManagementPanel
-              open={open}
-              user={statusInfo?.user}
-              onUpdated={onUpdated}
-            />
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={handleExportData}
+                className="w-full min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3 py-1.5 text-[12.5px] font-medium text-[#334155] hover:bg-[#F1F5F9] disabled:opacity-60 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {exporting ? 'Preparing export…' : 'Export my data (JSON)'}
+              </button>
+            </div>
 
             {/* Display Preferences */}
             <div className="mt-3 space-y-2.5">
@@ -162,6 +217,49 @@ export function SettingsDrawer({
                 <span>Edit focused row</span>
                 <kbd className="font-mono bg-white border border-[#CBD5E1] rounded px-1.5 py-0.5 text-[12px]">e</kbd>
               </div>
+            </div>
+
+            {/* Danger Zone: Account Deletion */}
+            <div className="mt-4 rounded-xl border border-[#FECACA] bg-[#FEF2F2]/70 p-3.5 space-y-2">
+              <div className="text-[12.5px] font-semibold text-[#991B1B]">Delete account</div>
+              <p className="text-[12px] text-[#7F1D1D]">
+                Revokes your Telegram session, deletes all synced updates and encrypted keys, and removes your Gist account permanently.
+              </p>
+              {accountErr && (
+                <div className="rounded-lg border border-[#FCA5A5] bg-white px-2.5 py-1.5 text-[12px] text-[#B91C1C]">
+                  {accountErr}
+                </div>
+              )}
+              {!confirmDelete ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#FCA5A5] bg-white px-3 py-1.5 text-[12px] font-medium text-[#B91C1C] hover:bg-[#FEE2E2] cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete account…
+                </button>
+              ) : (
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={handleDeleteAccount}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#B91C1C] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#991B1B] disabled:opacity-60 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {deleting ? 'Deleting…' : 'Confirm permanent deletion'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => setConfirmDelete(false)}
+                    className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#334155] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
             </div>
           </motion.aside>
         </div>

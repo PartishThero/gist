@@ -16,11 +16,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .auth import SupabaseJWTVerifier, delete_supabase_auth_user, get_current_user
 from .config import PROJECT_ROOT, Settings, get_settings
 from .database import Database
 from .security import SecretBox, mask_secret
 from .telegram_sync import (
     list_telegram_dialogs,
+    revoke_telegram_session,
     start_telegram_login,
     sync_user_groups,
     verify_telegram_login,
@@ -110,14 +112,6 @@ def _parse_optional_uuid(raw: str | None) -> str | None:
         raise HTTPException(status_code=422, detail="Invalid UUID parameter") from exc
 
 
-def require_authenticated_user(request: Request) -> dict[str, Any]:
-    """Authenticate caller via Bearer JWT (full JWKS verification wired in Phase 3)."""
-    auth_header = request.headers.get("authorization", "")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    raise HTTPException(status_code=401, detail="Invalid or expired token")
-
-
 def create_app(settings_override: Settings | None = None) -> FastAPI:
     """Create the FastAPI application with zero DB/network side effects at import time."""
     settings = settings_override or get_settings()
@@ -129,6 +123,10 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     secret_box = SecretBox(
         env_key=settings.app_encryption_key,
         old_env_key=settings.app_encryption_key_old,
+    )
+    jwt_verifier = SupabaseJWTVerifier(
+        supabase_url=settings.supabase_url,
+        jwt_secret=settings.supabase_jwt_secret,
     )
 
     @asynccontextmanager
@@ -144,11 +142,13 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.db = db
     app.state.secret_box = secret_box
+    app.state.jwt_verifier = jwt_verifier
 
-    if settings.allowed_origins:
+    explicit_origins = [o for o in settings.allowed_origins if o and o != "*"]
+    if explicit_origins:
         app.add_middleware(
             CORSMiddleware,
-            allow_origins=settings.allowed_origins,
+            allow_origins=explicit_origins,
             allow_credentials=False,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type"],
@@ -188,7 +188,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     @app.put("/api/connections/gemini")
     def save_gemini_key(
         payload: GeminiKeyPayload,
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         cleaned = payload.api_key.strip()
@@ -202,7 +202,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         return {"ok": True, "gemini_configured": True, "gemini_key_hint": hint}
 
     @app.delete("/api/connections/gemini")
-    def remove_gemini_key(user: dict[str, Any] = Depends(require_authenticated_user)) -> dict:
+    def remove_gemini_key(user: dict[str, Any] = Depends(get_current_user)) -> dict:
         profile = _get_or_create_profile(user)
         db.update_user_gemini_key(profile["id"], "", "", status="unset")
         return {"ok": True, "gemini_configured": False, "gemini_key_hint": ""}
@@ -210,7 +210,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     @app.post("/api/connections/telegram/start")
     async def telegram_connect_start(
         payload: TelegramStartPayload,
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = await asyncio.to_thread(_get_or_create_profile, user)
         try:
@@ -238,7 +238,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     @app.post("/api/connections/telegram/verify")
     async def telegram_connect_verify(
         payload: TelegramVerifyPayload,
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = await asyncio.to_thread(_get_or_create_profile, user)
         uid = profile["id"]
@@ -296,14 +296,52 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             "telegram_display_name": res["display_name"],
         }
 
-    @app.post("/api/connections/telegram/disconnect")
-    def telegram_disconnect(user: dict[str, Any] = Depends(require_authenticated_user)) -> dict:
+    async def _revoke_user_telegram(uid: str) -> None:
+        if not secret_box.is_configured:
+            return
+        try:
+            tg_conn = await asyncio.to_thread(db.get_telegram_connection, uid)
+        except Exception:
+            return
+        api_id = tg_conn.get("telegram_api_id")
+        api_hash = secret_box.decrypt(tg_conn.get("telegram_api_hash_enc", ""))
+        session_str = secret_box.decrypt(tg_conn.get("telegram_session_string_enc", ""))
+        if api_id and api_hash and session_str:
+            await revoke_telegram_session(int(api_id), api_hash, session_str)
+
+    @app.get("/api/me/export")
+    def export_my_data(user: dict[str, Any] = Depends(get_current_user)) -> dict:
         profile = _get_or_create_profile(user)
-        db.update_user_telegram(profile["id"], None, "", "", "", "", status="disconnected")
+        return db.get_user_export(profile["id"])
+
+    @app.delete("/api/me")
+    async def delete_my_account(user: dict[str, Any] = Depends(get_current_user)) -> dict:
+        if not settings.supabase_url or not settings.supabase_service_role_key:
+            raise HTTPException(status_code=503, detail="Account deletion is not configured")
+        uid = str(uuid.UUID(str(user["id"])))
+        await _revoke_user_telegram(uid)
+        await asyncio.to_thread(db.delete_user_data, uid)
+        try:
+            await delete_supabase_auth_user(
+                supabase_url=settings.supabase_url,
+                service_role_key=settings.supabase_service_role_key,
+                user_id=uid,
+                async_http_client=getattr(app.state, "auth_admin_http_client", None),
+            )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"ok": True, "deleted": True}
+
+    @app.post("/api/connections/telegram/disconnect")
+    async def telegram_disconnect(user: dict[str, Any] = Depends(get_current_user)) -> dict:
+        profile = await asyncio.to_thread(_get_or_create_profile, user)
+        uid = profile["id"]
+        await _revoke_user_telegram(uid)
+        await asyncio.to_thread(db.update_user_telegram, uid, None, "", "", "", "", status="disconnected")
         return {"ok": True}
 
     @app.get("/api/connections/telegram/dialogs")
-    async def get_telegram_dialogs(user: dict[str, Any] = Depends(require_authenticated_user)) -> dict:
+    async def get_telegram_dialogs(user: dict[str, Any] = Depends(get_current_user)) -> dict:
         profile = await asyncio.to_thread(_get_or_create_profile, user)
         uid = profile["id"]
         tg_conn = await asyncio.to_thread(db.get_telegram_connection, uid)
@@ -327,14 +365,14 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         return {"dialogs": dialogs}
 
     @app.get("/api/groups")
-    def list_groups(user: dict[str, Any] = Depends(require_authenticated_user)) -> dict:
+    def list_groups(user: dict[str, Any] = Depends(get_current_user)) -> dict:
         profile = _get_or_create_profile(user)
         return {"groups": db.list_monitored_groups(user_id=profile["id"])}
 
     @app.put("/api/groups")
     def save_groups(
         payload: SaveGroupsPayload,
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         groups = db.save_monitored_groups(
@@ -346,7 +384,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     @app.post("/api/groups/manual")
     def add_manual_group(
         payload: ManualGroupPayload,
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         grp = db.add_manual_group(
@@ -378,7 +416,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         include_past: bool = Query(default=True),
         limit: int = Query(default=500, ge=1, le=1000),
         offset: int = Query(default=0, ge=0),
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         gid = _parse_optional_uuid(group_id)
@@ -407,7 +445,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         )
 
     @app.get("/api/status")
-    def status_route(user: dict[str, Any] = Depends(require_authenticated_user)) -> dict:
+    def status_route(user: dict[str, Any] = Depends(get_current_user)) -> dict:
         profile = _get_or_create_profile(user)
         return db.get_status_payload(
             user_id=profile["id"],
@@ -423,7 +461,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     def counts(
         section: str | None = Query(default=None),
         group_id: str | None = Query(default=None),
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         gid = _parse_optional_uuid(group_id)
@@ -455,7 +493,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         include_past: bool = Query(default=False),
         limit: int = Query(default=500, ge=1, le=1000),
         offset: int = Query(default=0, ge=0),
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         gid = _parse_optional_uuid(group_id)
@@ -486,7 +524,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     def patch_update(
         update_id: str,
         payload: UpdatePatchPayload,
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         uid = profile["id"]
@@ -509,7 +547,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     @app.post("/api/updates/{update_id}/acknowledge")
     def acknowledge_update(
         update_id: str,
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         target_id = _parse_uuid_or_404(update_id, "Update not found")
@@ -521,7 +559,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     @app.post("/api/updates/{update_id}/restore")
     def restore_update(
         update_id: str,
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         target_id = _parse_uuid_or_404(update_id, "Update not found")
@@ -533,7 +571,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     @app.post("/api/updates/{update_id}/accept-suggestion")
     def accept_suggestion(
         update_id: str,
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         target_id = _parse_uuid_or_404(update_id, "Update not found")
@@ -545,7 +583,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     @app.post("/api/updates/{update_id}/ignore-suggestion")
     def ignore_suggestion(
         update_id: str,
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         target_id = _parse_uuid_or_404(update_id, "Update not found")
@@ -557,7 +595,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     @app.post("/api/updates/{update_id}/keep-pinned")
     def keep_pinned(
         update_id: str,
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         target_id = _parse_uuid_or_404(update_id, "Update not found")
@@ -570,7 +608,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     def clear_past_updates(
         section: str | None = Query(default=None),
         group_id: str | None = Query(default=None),
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         gid = _parse_optional_uuid(group_id)
@@ -590,7 +628,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         section: str | None = Query(default=None),
         group_id: str | None = Query(default=None),
         days: int = Query(default=14, ge=1, le=365),
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         gid = _parse_optional_uuid(group_id)
@@ -609,7 +647,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     @app.post("/api/updates/personal")
     def create_personal_todo(
         payload: PersonalTodoPayload,
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         uid = profile["id"]
@@ -638,7 +676,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     @app.post("/api/updates/reorder")
     def reorder_updates(
         payload: ReorderPayload,
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         valid_ids = [_parse_uuid_or_404(item_id, "Update not found") for item_id in payload.ordered_ids]
@@ -648,7 +686,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     @app.post("/api/updates/restore-many")
     def restore_many_updates(
         payload: RestoreManyPayload,
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         valid_ids = [_parse_uuid_or_404(item_id, "Update not found") for item_id in payload.ids]
@@ -656,7 +694,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         return {"ok": True, "restored": restored}
 
     @app.post("/api/seen")
-    def mark_seen(user: dict[str, Any] = Depends(require_authenticated_user)) -> dict:
+    def mark_seen(user: dict[str, Any] = Depends(get_current_user)) -> dict:
         profile = _get_or_create_profile(user)
         ts = db.mark_seen(user_id=profile["id"])
         return {"ok": True, "last_visit_at": ts}
@@ -664,7 +702,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     @app.delete("/api/updates/{update_id}")
     def dismiss_single_update(
         update_id: str,
-        user: dict[str, Any] = Depends(require_authenticated_user),
+        user: dict[str, Any] = Depends(get_current_user),
     ) -> dict:
         profile = _get_or_create_profile(user)
         target_id = _parse_uuid_or_404(update_id, "Update not found")
@@ -673,7 +711,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         return {"ok": True, "dismissed_id": target_id}
 
     @app.post("/api/sync")
-    async def trigger_sync(user: dict[str, Any] = Depends(require_authenticated_user)) -> dict:
+    async def trigger_sync(user: dict[str, Any] = Depends(get_current_user)) -> dict:
         profile = await asyncio.to_thread(_get_or_create_profile, user)
         uid = profile["id"]
         try:

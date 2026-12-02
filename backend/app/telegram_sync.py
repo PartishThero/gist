@@ -10,12 +10,14 @@ from typing import Any
 
 from telethon import TelegramClient
 from telethon.errors import (
+    AuthKeyUnregisteredError,
     FloodWaitError,
     PasswordHashInvalidError,
     PhoneCodeExpiredError,
     PhoneCodeInvalidError,
     PhoneNumberInvalidError,
     SessionPasswordNeededError,
+    UnauthorizedError,
 )
 from telethon.sessions import StringSession
 from telethon.tl.types import MessageService
@@ -263,6 +265,30 @@ async def list_telegram_dialogs(
         return dialogs_out
     finally:
         await client.disconnect()
+
+
+async def revoke_telegram_session(
+    api_id: int | None,
+    api_hash: str,
+    session_string: str,
+) -> None:
+    """Revoke a stored Telethon session cleanly (idempotent if already revoked)."""
+    if not api_id or not api_hash or not session_string:
+        return
+    client = TelegramClient(StringSession(session_string), int(api_id), api_hash)
+    try:
+        await client.connect()
+        if await client.is_user_authorized():
+            await client.log_out()
+    except (AuthKeyUnregisteredError, UnauthorizedError):
+        return
+    except Exception as exc:
+        logger.warning("Telegram session revocation failed: %s", type(exc).__name__)
+    finally:
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
 
 
 # ------------------------------------------------------------------

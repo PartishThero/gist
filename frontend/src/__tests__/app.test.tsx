@@ -1,13 +1,105 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import { AuthScreen } from '../components/AuthScreen'
 import { SettingsDrawer } from '../components/SettingsDrawer'
 import { UpdateRow } from '../components/UpdateRow'
+import { apiFetch, setOnSessionExpired } from '../lib/apiClient'
+import { setSupabaseClientForTest, type SupabaseLikeClient } from '../lib/supabase'
 import type { PulseUpdate, StatusInfo } from '../types'
 import { formatDueChip, groupUpdatesByLifecycle, truncateAtWordBoundary } from '../utils/grouping'
 import { parseQuickTodoInput } from '../utils/quickAddParser'
 import { parseUrlState, serializeUrlState } from '../utils/urlState'
+
+function createMockSupabaseClient(initialToken: string | null = 'test-access-token'): {
+  client: SupabaseLikeClient
+  mocks: {
+    getSession: ReturnType<typeof vi.fn>
+    refreshSession: ReturnType<typeof vi.fn>
+    signOut: ReturnType<typeof vi.fn>
+    signInWithPassword: ReturnType<typeof vi.fn>
+    signUp: ReturnType<typeof vi.fn>
+    signInWithOAuth: ReturnType<typeof vi.fn>
+    resetPasswordForEmail: ReturnType<typeof vi.fn>
+    updateUser: ReturnType<typeof vi.fn>
+    resend: ReturnType<typeof vi.fn>
+    emitAuthEvent: (event: string, token: string | null) => void
+  }
+} {
+  let token = initialToken
+  const listeners = new Set<(event: string, session: { access_token: string } | null) => void>()
+
+  const getSession = vi.fn(async () => ({
+    data: { session: token ? { access_token: token } : null },
+    error: null,
+  }))
+  const refreshSession = vi.fn(async () => ({
+    data: { session: token ? { access_token: token } : null },
+    error: null,
+  }))
+  const signOut = vi.fn(async () => {
+    token = null
+    return { error: null }
+  })
+  const signInWithPassword = vi.fn(async () => ({ data: {}, error: null }))
+  const signUp = vi.fn(async () => ({ data: { user: { id: 'u1' }, session: null }, error: null }))
+  const signInWithOAuth = vi.fn(async () => ({ data: {}, error: null }))
+  const resetPasswordForEmail = vi.fn(async () => ({ data: {}, error: null }))
+  const updateUser = vi.fn(async () => ({ data: {}, error: null }))
+  const resend = vi.fn(async () => ({ data: {}, error: null }))
+
+  const client: SupabaseLikeClient = {
+    auth: {
+      getSession,
+      refreshSession,
+      signOut,
+      onAuthStateChange: (cb) => {
+        listeners.add(cb)
+        return {
+          data: {
+            subscription: {
+              unsubscribe: () => listeners.delete(cb),
+            },
+          },
+        }
+      },
+      signInWithPassword,
+      signUp,
+      signInWithOAuth,
+      resetPasswordForEmail,
+      updateUser,
+      resend,
+    },
+  }
+
+  return {
+    client,
+    mocks: {
+      getSession,
+      refreshSession,
+      signOut,
+      signInWithPassword,
+      signUp,
+      signInWithOAuth,
+      resetPasswordForEmail,
+      updateUser,
+      resend,
+      emitAuthEvent: (event: string, nextToken: string | null) => {
+        token = nextToken
+        for (const cb of listeners) {
+          cb(event, nextToken ? { access_token: nextToken } : null)
+        }
+      },
+    },
+  }
+}
+
+afterEach(() => {
+  setSupabaseClientForTest(null)
+  setOnSessionExpired(null)
+  vi.unstubAllGlobals()
+  window.history.replaceState(null, '', '/')
+})
 
 function makeSampleUpdate(overrides: Partial<PulseUpdate> = {}): PulseUpdate {
   return {
@@ -141,6 +233,9 @@ describe('Undo after dismiss in App', () => {
     let bootstrapCalls = 0
     let legacyListCalls = 0
 
+    const { client } = createMockSupabaseClient('test-jwt-token')
+    setSupabaseClientForTest(client)
+
     const makeCounts = () => ({
       academic: items.length,
       events: 0,
@@ -162,6 +257,18 @@ describe('Undo after dismiss in App', () => {
 
     const makeStatus = () => ({
       ok: true,
+      user: {
+        id: userId,
+        email: 'pri@campus.edu',
+        identifier: 'pri@campus.edu',
+        display_name: 'Pri',
+        timezone: 'Asia/Kolkata',
+        telegram_connected: true,
+        telegram_phone_hint: '+919••••210',
+        telegram_display_name: 'Pri',
+        gemini_configured: true,
+        gemini_key_hint: 'AIza••••xyz',
+      },
       group_title: 'FOD Batch 2026',
       timezone: 'Asia/Kolkata',
       info_archive_days: 7,
@@ -198,27 +305,9 @@ describe('Undo after dismiss in App', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = init?.method || 'GET'
+      const headers = new Headers(init?.headers)
+      expect(headers.get('Authorization')).toBe('Bearer test-jwt-token')
 
-      if (url === '/api/auth/me') {
-        return new Response(
-          JSON.stringify({
-            authenticated: true,
-            user: {
-              id: userId,
-              identifier: 'pri',
-              display_name: 'Pri',
-              is_admin: true,
-              timezone: 'Asia/Kolkata',
-              telegram_connected: true,
-              telegram_phone_hint: '+919••••210',
-              telegram_display_name: 'Pri',
-              gemini_configured: true,
-              gemini_key_hint: 'AIza••••xyz',
-            },
-          }),
-          { status: 200 }
-        )
-      }
       if (url.startsWith(`/api/updates/${updateId}`) && method === 'DELETE') {
         items = []
         return new Response(JSON.stringify({ ok: true, dismissed_id: updateId }), { status: 200 })
@@ -268,8 +357,6 @@ describe('Undo after dismiss in App', () => {
     await waitFor(() => {
       expect(screen.getByText('Lab Record Cutoff')).toBeInTheDocument()
     })
-
-    vi.unstubAllGlobals()
   })
 })
 
@@ -421,30 +508,26 @@ describe('Part A quick-add local date/time parser', () => {
   })
 })
 
-describe('Multi-user auth gate & multi-group UI', () => {
-  it('shows AuthScreen with Claim workspace banner when unauthenticated with legacy admin', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url === '/api/auth/me') {
-        return new Response(
-          JSON.stringify({
-            authenticated: false,
-            has_unclaimed_admin: true,
-            group_title: 'FOD Batch 2026',
-            update_count: 33,
-            env_import_available: true,
-          }),
-          { status: 200 }
-        )
-      }
-      return new Response(JSON.stringify({}), { status: 401 })
-    })
+describe('Supabase Auth gate, Google OAuth & multi-group UI', () => {
+  it('shows AuthScreen when unauthenticated and enters reset mode on PASSWORD_RECOVERY', async () => {
+    const { client, mocks } = createMockSupabaseClient(null)
+    setSupabaseClientForTest(client)
+
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({}), { status: 401 }))
     vi.stubGlobal('fetch', fetchMock)
 
     render(<App />)
-    expect(await screen.findByText(/Existing workspace ready/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Claim workspace & continue/i })).toBeInTheDocument()
-    vi.unstubAllGlobals()
+
+    expect(await screen.findByText(/Continue with Google/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Email address/i)).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // Trigger PASSWORD_RECOVERY event -> presents new password form cleanly
+    act(() => {
+      mocks.emitAuthEvent('PASSWORD_RECOVERY', 'recovery-token')
+    })
+    expect(await screen.findByText(/Choose a new password for your Gist account/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Update password/i })).toBeInTheDocument()
   })
 
   it('shows source group badge on UpdateRow when multiple groups enabled and syncs groupId URL param', () => {
@@ -484,79 +567,115 @@ describe('Multi-user auth gate & multi-group UI', () => {
   })
 })
 
-describe('Forgot password & admin password management UI', () => {
-  it('supports forgot-password request and code reset in AuthScreen', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url === '/api/auth/forgot-password' && init?.method === 'POST') {
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            message: 'Reset request sent to admin.',
-          }),
-          { status: 200 }
-        )
-      }
-      if (url === '/api/auth/reset-password' && init?.method === 'POST') {
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            message: 'Password updated. You can now sign in with your new password.',
-          }),
-          { status: 200 }
-        )
-      }
-      return new Response(JSON.stringify({}), { status: 404 })
+describe('Supabase AuthScreen, apiFetch refresh/no-loop & SettingsDrawer controls', () => {
+  it('validates trimmed email, supports sign-up confirmation/resend, forgot password, and Google OAuth', async () => {
+    const { client, mocks } = createMockSupabaseClient(null)
+    setSupabaseClientForTest(client)
+
+    render(<AuthScreen onAuthenticated={() => {}} />)
+
+    // Blank email rejected cleanly
+    fireEvent.click(screen.getByRole('button', { name: /^Sign in$/i }))
+    expect(await screen.findByText(/Please enter your email address\./i)).toBeInTheDocument()
+
+    // Google OAuth starts PKCE flow cleanly
+    fireEvent.click(screen.getByRole('button', { name: /Continue with Google/i }))
+    await waitFor(() => {
+      expect(mocks.signInWithOAuth).toHaveBeenCalledWith({
+        provider: 'google',
+        options: { redirectTo: `${window.location.origin}/auth/callback` },
+      })
     })
-    vi.stubGlobal('fetch', fetchMock)
 
-    render(
-      <AuthScreen
-        authInfo={{ authenticated: false, has_unclaimed_admin: false }}
-        onAuthenticated={() => {}}
-      />
-    )
+    // Create account trims whitespace and shows email confirmation + resend button
+    fireEvent.click(screen.getByRole('tab', { name: /Create account/i }))
+    fireEvent.change(screen.getByLabelText(/Email address/i), { target: { value: '  pri@campus.edu  ' } })
+    fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'supersecret123' } })
+    fireEvent.change(screen.getByLabelText(/Confirm password/i), { target: { value: 'supersecret123' } })
+    fireEvent.click(screen.getByRole('button', { name: /Create account$/i }))
 
+    expect(await screen.findByText(/Check pri@campus\.edu and click the verification link/i)).toBeInTheDocument()
+    expect(mocks.signUp).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: /Resend verification email/i }))
+    await waitFor(() => {
+      expect(mocks.resend).toHaveBeenCalledTimes(1)
+    })
+
+    // Forgot password triggers resetPasswordForEmail
+    fireEvent.click(screen.getByRole('tab', { name: /^Sign in$/i }))
     fireEvent.click(screen.getByRole('button', { name: /Forgot password\?/i }))
-    fireEvent.change(screen.getByLabelText(/Email or username/i), {
-      target: { value: 'bob@campus.edu' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: /Send reset request/i }))
+    fireEvent.change(screen.getByLabelText(/Email address/i), { target: { value: '  bob@campus.edu  ' } })
+    fireEvent.click(screen.getByRole('button', { name: /Send password reset link/i }))
 
-    expect(await screen.findByText(/Reset request sent to admin\./i)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /I already have a reset code or recovery key/i }))
-    fireEvent.change(screen.getByLabelText(/Reset code or personal recovery key/i), {
-      target: { value: 'one-time-token-123' },
+    expect(await screen.findByText(/a password reset link has been sent/i)).toBeInTheDocument()
+    expect(mocks.resetPasswordForEmail).toHaveBeenCalledWith('bob@campus.edu', {
+      redirectTo: `${window.location.origin}/reset-password`,
     })
-    fireEvent.change(screen.getByLabelText(/^New password$/i), {
-      target: { value: 'newpass123' },
-    })
-    fireEvent.change(screen.getByLabelText(/Confirm new password/i), {
-      target: { value: 'newpass123' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: /Set new password/i }))
-
-    expect(await screen.findByText(/Password updated\. You can now sign in/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Sign in$/i })).toBeInTheDocument()
-    vi.unstubAllGlobals()
   })
 
-  it('shows Admin Password Management in SettingsDrawer only for admins and issues reset codes', async () => {
+  it('refreshes once on 401, retries once, and signs out cleanly on second 401 with zero loops', async () => {
+    const expiredMessages: string[] = []
+    setOnSessionExpired((msg) => expiredMessages.push(msg))
+
+    // Case 1: Refresh succeeds -> retries once and returns 200 without signing out
+    const m1 = createMockSupabaseClient('stale-token')
+    m1.mocks.refreshSession.mockResolvedValueOnce({
+      data: { session: { access_token: 'fresh-token' } },
+      error: null,
+    })
+    setSupabaseClientForTest(m1.client)
+
+    const fetchSuccessMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'expired' }), { status: 401 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchSuccessMock)
+
+    const okRes = await apiFetch('/api/bootstrap')
+    expect(okRes.status).toBe(200)
+    expect(fetchSuccessMock).toHaveBeenCalledTimes(2)
+    expect(m1.mocks.refreshSession).toHaveBeenCalledTimes(1)
+    expect(m1.mocks.signOut).not.toHaveBeenCalled()
+    expect(new Headers(fetchSuccessMock.mock.calls[0][1]?.headers).get('Authorization')).toBe('Bearer stale-token')
+    expect(new Headers(fetchSuccessMock.mock.calls[1][1]?.headers).get('Authorization')).toBe('Bearer fresh-token')
+
+    // Case 2: Second 401 after refresh signs out cleanly once (no retry loop)
+    const m2 = createMockSupabaseClient('stale-token-2')
+    m2.mocks.refreshSession.mockResolvedValueOnce({
+      data: { session: { access_token: 'still-rejected' } },
+      error: null,
+    })
+    setSupabaseClientForTest(m2.client)
+
+    const fetchAlways401 = vi.fn(async () => new Response(JSON.stringify({ detail: 'invalid' }), { status: 401 }))
+    vi.stubGlobal('fetch', fetchAlways401)
+
+    const failRes = await apiFetch('/api/bootstrap')
+    expect(failRes.status).toBe(401)
+    expect(fetchAlways401).toHaveBeenCalledTimes(2)
+    expect(m2.mocks.refreshSession).toHaveBeenCalledTimes(1)
+    expect(m2.mocks.signOut).toHaveBeenCalledTimes(1)
+    expect(expiredMessages).toEqual(['Your session expired. Please sign in again.'])
+  })
+
+  it('supports JSON export and permanent account deletion in SettingsDrawer', async () => {
+    const { client } = createMockSupabaseClient('drawer-token')
+    setSupabaseClientForTest(client)
+
     const baseStatus: StatusInfo = {
       ok: true,
       user: {
         id: 'user-1',
-        identifier: 'admin@campus.edu',
-        display_name: 'Admin',
-        is_admin: true,
+        email: 'pri@campus.edu',
+        identifier: 'pri@campus.edu',
+        display_name: 'Pri',
         timezone: 'Asia/Kolkata',
         telegram_connected: false,
         telegram_phone_hint: '',
         telegram_display_name: '',
         gemini_configured: false,
         gemini_key_hint: '',
-        has_recovery_key: false,
       },
       group_title: 'Workspace',
       timezone: 'Asia/Kolkata',
@@ -581,98 +700,41 @@ describe('Forgot password & admin password management UI', () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/api/admin/password-resets') {
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            users: [
-              {
-                id: 1,
-                identifier: 'admin@campus.edu',
-                display_name: 'Admin',
-                is_admin: true,
-                has_recovery_key: false,
-                created_at: '2026-12-01T00:00:00Z',
-              },
-              {
-                id: 2,
-                identifier: 'bob@campus.edu',
-                display_name: 'Bob',
-                is_admin: false,
-                has_recovery_key: false,
-                created_at: '2026-12-01T01:00:00Z',
-              },
-            ],
-            requests: [
-              {
-                id: 10,
-                user_id: 2,
-                identifier: 'bob@campus.edu',
-                display_name: 'Bob',
-                is_admin: false,
-                status: 'pending',
-                note: 'Forgot login',
-                created_at: '2026-12-02T05:00:00Z',
-                resolved_at: null,
-              },
-            ],
-          }),
-          { status: 200 }
-        )
+      const headers = new Headers(init?.headers)
+      expect(headers.get('Authorization')).toBe('Bearer drawer-token')
+      if (url === '/api/me/export') {
+        return new Response(JSON.stringify({ ok: true, updates: [] }), { status: 200 })
       }
-      if (url === '/api/admin/users/2/reset-token' && init?.method === 'POST') {
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            user_id: 2,
-            identifier: 'bob@campus.edu',
-            reset_token: 'RST-SECRET-CODE-999',
-            expires_at: '2026-12-02T06:00:00Z',
-            ttl_minutes: 30,
-          }),
-          { status: 200 }
-        )
+      if (url === '/api/me' && init?.method === 'DELETE') {
+        return new Response(JSON.stringify({ ok: true, deleted: true }), { status: 200 })
       }
       return new Response(JSON.stringify({ ok: true }), { status: 200 })
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    const { rerender } = render(
+    const onAccountDeleted = vi.fn()
+    render(
       <SettingsDrawer
         open
         statusInfo={baseStatus}
         showAnalogClock
         onToggleAnalogClock={() => {}}
         onOpenConnections={() => {}}
-        onUpdated={() => {}}
         onLogout={() => {}}
+        onAccountDeleted={onAccountDeleted}
         onClose={() => {}}
       />
     )
 
-    expect(await screen.findByText(/Admin · Password Management/i)).toBeInTheDocument()
-    expect(await screen.findByText('Forgot login')).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /Issue reset code/i }))
-    expect(await screen.findByText('RST-SECRET-CODE-999')).toBeInTheDocument()
-
-    // Non-admin user does not see Admin · Password Management
-    rerender(
-      <SettingsDrawer
-        open
-        statusInfo={{
-          ...baseStatus,
-          user: { ...baseStatus.user!, id: 'user-2', identifier: 'bob@campus.edu', is_admin: false },
-        }}
-        showAnalogClock
-        onToggleAnalogClock={() => {}}
-        onOpenConnections={() => {}}
-        onUpdated={() => {}}
-        onLogout={() => {}}
-        onClose={() => {}}
-      />
-    )
     expect(screen.queryByText(/Admin · Password Management/i)).not.toBeInTheDocument()
-    vi.unstubAllGlobals()
+    expect(screen.getByText('pri@campus.edu')).toBeInTheDocument()
+
+    // Confirm deletion calls DELETE /api/me and invokes onAccountDeleted
+    fireEvent.click(screen.getByRole('button', { name: /Delete account…/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirm permanent deletion/i }))
+
+    await waitFor(() => {
+      expect(onAccountDeleted).toHaveBeenCalledTimes(1)
+    })
   })
 })

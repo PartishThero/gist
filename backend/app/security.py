@@ -4,59 +4,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
 import os
-import secrets
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
-
-
-def hash_password(password: str) -> str:
-    """Hash a password with per-user salt using scrypt."""
-    salt = os.urandom(16)
-    digest = hashlib.scrypt(
-        password.encode("utf-8"),
-        salt=salt,
-        n=2**14,
-        r=8,
-        p=1,
-        dklen=32,
-    )
-    return "scrypt$%s$%s" % (
-        base64.urlsafe_b64encode(salt).decode("ascii"),
-        base64.urlsafe_b64encode(digest).decode("ascii"),
-    )
-
-
-def verify_password(password: str, stored: str) -> bool:
-    """Verify a password against a stored scrypt hash in constant time."""
-    if not stored or not stored.startswith("scrypt$"):
-        return False
-    parts = stored.split("$")
-    if len(parts) != 3:
-        return False
-    try:
-        salt = base64.urlsafe_b64decode(parts[1].encode("ascii"))
-        expected = base64.urlsafe_b64decode(parts[2].encode("ascii"))
-        actual = hashlib.scrypt(
-            password.encode("utf-8"),
-            salt=salt,
-            n=2**14,
-            r=8,
-            p=1,
-            dklen=32,
-        )
-        return hmac.compare_digest(actual, expected)
-    except Exception:
-        return False
-
-
-def generate_session_token() -> str:
-    return secrets.token_urlsafe(32)
-
-
-def hash_token(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def mask_secret(value: str, prefix: int = 4, suffix: int = 3) -> str:

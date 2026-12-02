@@ -22,7 +22,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnalogClockCard } from './components/AnalogClockCard'
 import { AnimatedRow, CountUp } from './components/AnimatedPrimitives'
-import { AuthScreen } from './components/AuthScreen'
+import { AuthScreen, type AuthScreenMode } from './components/AuthScreen'
 import { CommandPalette } from './components/CommandPalette'
 import { ConnectionsModal } from './components/ConnectionsModal'
 import { FilterBar, type FilterState } from './components/FilterBar'
@@ -41,6 +41,8 @@ import type {
   StatusInfo,
   UpdateStatus,
 } from './types'
+import { apiFetch, setOnSessionExpired } from './lib/apiClient'
+import { getSupabaseClient } from './lib/supabase'
 import { formatRelativeAge, groupUpdatesByLifecycle } from './utils/grouping'
 import { parseUrlState, serializeUrlState } from './utils/urlState'
 
@@ -125,6 +127,12 @@ export default function App() {
 
   const [authLoading, setAuthLoading] = useState(true)
   const [authInfo, setAuthInfo] = useState<AuthMeResponse>({ authenticated: false })
+  const [authMode, setAuthMode] = useState<AuthScreenMode>(() =>
+    window.location.pathname === '/reset-password' ? 'reset' : 'signin'
+  )
+  const [recoveryPending, setRecoveryPending] = useState(false)
+  const [authError, setAuthError] = useState<string | null>(null)
+  const [authNotice, setAuthNotice] = useState<string | null>(null)
 
   const [section, setSection] = useState<SectionKey>(initialUrl.section)
   const [filters, setFilters] = useState<FilterState>(initialUrl.filters)
@@ -174,6 +182,7 @@ export default function App() {
 
   const initialMountAnimDoneRef = useRef(false)
   const [animateInitial, setAnimateInitial] = useState(true)
+  const recoveryPendingRef = useRef(false)
 
   const showToast = useCallback((message: string, onUndo?: () => Promise<void> | void) => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
@@ -184,32 +193,121 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    if (!authInfo.authenticated || authLoading || recoveryPending) return
     const qs = serializeUrlState({ section, filters })
-    const nextUrl = `${window.location.pathname}${qs}`
+    const basePath = window.location.pathname.startsWith('/auth/') || window.location.pathname === '/reset-password'
+      ? '/'
+      : window.location.pathname
+    const nextUrl = `${basePath}${qs}`
     if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
       window.history.replaceState(null, '', nextUrl)
     }
-  }, [section, filters])
+  }, [authInfo.authenticated, authLoading, recoveryPending, section, filters])
 
-  const checkAuth = useCallback(async () => {
-    try {
-      const res = await fetch('/api/auth/me')
-      if (!res.ok) throw new Error('Auth check failed')
-      const data: AuthMeResponse = await res.json()
-      setAuthInfo(data)
-    } catch {
+  useEffect(() => {
+    setOnSessionExpired((message) => {
+      recoveryPendingRef.current = false
+      setRecoveryPending(false)
+      setAuthError(message)
+      setAuthNotice(null)
+      setAuthMode('signin')
+      setUpdates([])
+      setStatusInfo(null)
       setAuthInfo({ authenticated: false })
-    } finally {
-      setAuthLoading(false)
-    }
+    })
+    return () => setOnSessionExpired(null)
   }, [])
 
   useEffect(() => {
-    checkAuth()
-  }, [checkAuth])
+    const searchParams = new URLSearchParams(window.location.search)
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+    const urlError =
+      searchParams.get('error_description') ||
+      searchParams.get('error') ||
+      hashParams.get('error_description') ||
+      hashParams.get('error')
+    if (urlError) {
+      setAuthError(urlError)
+      window.history.replaceState(null, '', '/')
+    }
+
+    const isRecoveryUrl =
+      window.location.pathname === '/reset-password' ||
+      searchParams.get('type') === 'recovery' ||
+      hashParams.get('type') === 'recovery'
+    if (isRecoveryUrl) {
+      recoveryPendingRef.current = true
+      setRecoveryPending(true)
+      setAuthMode('reset')
+    }
+
+    const client = getSupabaseClient()
+    if (!client) {
+      setAuthLoading(false)
+      setAuthInfo({ authenticated: false })
+      return
+    }
+
+    let mounted = true
+    const wasConfirmCallback = window.location.pathname === '/auth/confirm'
+
+    const {
+      data: { subscription },
+    } = client.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return
+      if (event === 'PASSWORD_RECOVERY') {
+        recoveryPendingRef.current = true
+        setRecoveryPending(true)
+        setAuthMode('reset')
+        setAuthInfo({ authenticated: false })
+        setAuthLoading(false)
+        return
+      }
+      if (event === 'SIGNED_OUT' || !session?.access_token) {
+        recoveryPendingRef.current = false
+        setRecoveryPending(false)
+        setUpdates([])
+        setStatusInfo(null)
+        setAuthInfo({ authenticated: false })
+        setAuthLoading(false)
+        return
+      }
+      if (!recoveryPendingRef.current) {
+        if (event === 'SIGNED_IN' && wasConfirmCallback) {
+          setAuthNotice(null)
+          showToast('Email verified — welcome to Gist!')
+        }
+        setAuthError(null)
+        setAuthInfo({ authenticated: true })
+        setAuthLoading(false)
+      }
+    })
+
+    client.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!mounted) return
+        if (data.session?.access_token && !recoveryPendingRef.current) {
+          setAuthInfo({ authenticated: true })
+        } else {
+          setAuthInfo({ authenticated: false })
+        }
+      })
+      .catch(() => {
+        if (mounted) setAuthInfo({ authenticated: false })
+      })
+      .finally(() => {
+        if (mounted) setAuthLoading(false)
+      })
+
+    return () => {
+      mounted = false
+      subscription.unsubscribe()
+    }
+  }, [showToast])
 
   const fetchData = useCallback(async () => {
-    if (!authInfo.authenticated) return
+    if (!authInfo.authenticated || recoveryPending) return
     setFetchError(null)
     try {
       const params = new URLSearchParams()
@@ -224,9 +322,9 @@ export default function App() {
       if (filters.groupId) params.set('group_id', String(filters.groupId))
       params.set('include_past', 'true')
 
-      const res = await fetch(`/api/bootstrap?${params.toString()}`)
+      const res = await apiFetch(`/api/bootstrap?${params.toString()}`)
       if (res.status === 401) {
-        setAuthInfo((prev) => ({ ...prev, authenticated: false, user: undefined }))
+        setAuthInfo({ authenticated: false })
         return
       }
       if (!res.ok) {
@@ -245,21 +343,21 @@ export default function App() {
         window.setTimeout(() => setAnimateInitial(false), 450)
       }
     }
-  }, [authInfo.authenticated, section, filters])
+  }, [authInfo.authenticated, recoveryPending, section, filters])
 
   useEffect(() => {
-    if (authInfo.authenticated) {
+    if (authInfo.authenticated && !recoveryPending) {
       fetchData()
     }
-  }, [authInfo.authenticated, fetchData])
+  }, [authInfo.authenticated, recoveryPending, fetchData])
 
   useEffect(() => {
-    if (!authInfo.authenticated) return
+    if (!authInfo.authenticated || recoveryPending) return
     const t = window.setTimeout(() => {
-      fetch('/api/seen', { method: 'POST' }).catch(() => {})
+      apiFetch('/api/seen', { method: 'POST' }).catch(() => {})
     }, 3000)
     return () => window.clearTimeout(t)
-  }, [authInfo.authenticated])
+  }, [authInfo.authenticated, recoveryPending])
 
   useEffect(() => {
     const onFocus = () => fetchData()
@@ -357,7 +455,7 @@ export default function App() {
         )
       )
       try {
-        const res = await fetch(`/api/updates/${id}`, {
+        const res = await apiFetch(`/api/updates/${id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: nextStatus }),
@@ -378,7 +476,7 @@ export default function App() {
         prev.map((u) => (u.id === id ? { ...u, acknowledged_at: new Date().toISOString(), lifecycle: 'past' } : u))
       )
       try {
-        const res = await fetch(`/api/updates/${id}/acknowledge`, { method: 'POST' })
+        const res = await apiFetch(`/api/updates/${id}/acknowledge`, { method: 'POST' })
         if (!res.ok) throw new Error('Acknowledge failed')
         fetchData()
       } catch {
@@ -393,11 +491,11 @@ export default function App() {
     async (item: PulseUpdate) => {
       setUpdates((prev) => prev.filter((u) => u.id !== item.id))
       try {
-        const res = await fetch(`/api/updates/${item.id}`, { method: 'DELETE' })
+        const res = await apiFetch(`/api/updates/${item.id}`, { method: 'DELETE' })
         if (!res.ok) throw new Error('Dismiss failed')
         fetchData()
         showToast(`Dismissed "${item.title}"`, async () => {
-          await fetch(`/api/updates/${item.id}/restore`, { method: 'POST' })
+          await apiFetch(`/api/updates/${item.id}/restore`, { method: 'POST' })
           fetchData()
         })
       } catch {
@@ -409,7 +507,7 @@ export default function App() {
   )
 
   async function handleEditSave(id: string, fields: EditFieldsPayload) {
-    const res = await fetch(`/api/updates/${id}`, {
+    const res = await apiFetch(`/api/updates/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(fields),
@@ -423,7 +521,7 @@ export default function App() {
   }
 
   async function handleAcceptSuggestion(id: string) {
-    const res = await fetch(`/api/updates/${id}/accept-suggestion`, { method: 'POST' })
+    const res = await apiFetch(`/api/updates/${id}/accept-suggestion`, { method: 'POST' })
     if (res.ok) {
       showToast('Accepted update')
       fetchData()
@@ -431,12 +529,12 @@ export default function App() {
   }
 
   async function handleIgnoreSuggestion(id: string) {
-    const res = await fetch(`/api/updates/${id}/ignore-suggestion`, { method: 'POST' })
+    const res = await apiFetch(`/api/updates/${id}/ignore-suggestion`, { method: 'POST' })
     if (res.ok) fetchData()
   }
 
   async function handleKeepPinned(id: string) {
-    const res = await fetch(`/api/updates/${id}/keep-pinned`, { method: 'POST' })
+    const res = await apiFetch(`/api/updates/${id}/keep-pinned`, { method: 'POST' })
     if (res.ok) {
       showToast('Kept pinned for another 30 days')
       fetchData()
@@ -449,7 +547,7 @@ export default function App() {
     due_time: string | null
   }) {
     const targetSec = section === 'all' ? 'academic' : section
-    const res = await fetch('/api/updates/personal', {
+    const res = await apiFetch('/api/updates/personal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -482,7 +580,7 @@ export default function App() {
       return prev.map((u) => (orderMap.has(u.id) ? { ...u, manual_order: orderMap.get(u.id)! } : u))
     })
 
-    await fetch('/api/updates/reorder', {
+    await apiFetch('/api/updates/reorder', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ordered_ids: orderedIds }),
@@ -495,13 +593,13 @@ export default function App() {
     if (section !== 'all') q.set('section', section)
     if (filters.groupId) q.set('group_id', String(filters.groupId))
     const qs = q.toString()
-    const res = await fetch(`/api/updates/clear-past${qs ? `?${qs}` : ''}`, { method: 'POST' })
+    const res = await apiFetch(`/api/updates/clear-past${qs ? `?${qs}` : ''}`, { method: 'POST' })
     if (!res.ok) return
     const data = await res.json()
     await fetchData()
     if (data.count > 0 && Array.isArray(data.cleared_ids)) {
       showToast(`Cleared ${data.count} past items`, async () => {
-        await fetch('/api/updates/restore-many', {
+        await apiFetch('/api/updates/restore-many', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ids: data.cleared_ids }),
@@ -515,13 +613,13 @@ export default function App() {
     const q = new URLSearchParams({ days: '14' })
     if (section !== 'all') q.set('section', section)
     if (filters.groupId) q.set('group_id', String(filters.groupId))
-    const res = await fetch(`/api/updates/dismiss-old-overdue?${q.toString()}`, { method: 'POST' })
+    const res = await apiFetch(`/api/updates/dismiss-old-overdue?${q.toString()}`, { method: 'POST' })
     if (!res.ok) return
     const data = await res.json()
     await fetchData()
     if (data.count > 0 && Array.isArray(data.cleared_ids)) {
       showToast(`Dismissed ${data.count} old overdue items (14d+)`, async () => {
-        await fetch('/api/updates/restore-many', {
+        await apiFetch('/api/updates/restore-many', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ids: data.cleared_ids }),
@@ -534,7 +632,7 @@ export default function App() {
   const handleSyncNow = useCallback(async () => {
     setSyncing(true)
     try {
-      const res = await fetch('/api/sync', { method: 'POST' })
+      const res = await apiFetch('/api/sync', { method: 'POST' })
       const data = await res.json()
       if (!res.ok) {
         showToast(data.detail || 'Sync failed')
@@ -553,11 +651,17 @@ export default function App() {
   }, [fetchData, showToast])
 
   async function handleLogout() {
-    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {})
+    const client = getSupabaseClient()
+    if (client) {
+      await client.auth.signOut().catch(() => {})
+    }
+    recoveryPendingRef.current = false
+    setRecoveryPending(false)
+    setAuthError(null)
+    setAuthNotice(null)
     setUpdates([])
     setStatusInfo(null)
     setAuthInfo({ authenticated: false })
-    await checkAuth()
   }
 
   // Keyboard shortcuts: Cmd/Ctrl+K palette, / search, j/k navigate, Enter/Space expand, x done/ack, e edit
@@ -631,13 +735,25 @@ export default function App() {
     )
   }
 
-  if (!authInfo.authenticated) {
+  if (!authInfo.authenticated || recoveryPending) {
     return (
       <AuthScreen
-        authInfo={authInfo}
-        onAuthenticated={(user) => {
+        initialMode={authMode}
+        initialNotice={authNotice}
+        initialError={authError}
+        onPasswordResetComplete={() => {
+          recoveryPendingRef.current = false
+          setRecoveryPending(false)
+          setAuthMode('signin')
+          setAuthError(null)
+          setAuthNotice(null)
+          window.history.replaceState(null, '', '/')
+          showToast('Password updated')
+        }}
+        onAuthenticated={() => {
           setLoading(true)
-          setAuthInfo({ authenticated: true, user })
+          setAuthError(null)
+          setAuthInfo({ authenticated: true })
         }}
       />
     )
@@ -1365,8 +1481,8 @@ export default function App() {
           localStorage.setItem(CLOCK_PREF_KEY, JSON.stringify(next))
         }}
         onOpenConnections={() => setConnectionsOpen(true)}
-        onUpdated={fetchData}
         onLogout={handleLogout}
+        onAccountDeleted={handleLogout}
         onClose={() => setSettingsOpen(false)}
       />
     </div>

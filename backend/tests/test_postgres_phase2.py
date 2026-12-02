@@ -28,7 +28,7 @@ from backend.app.database import (
     compute_lifecycle,
     compute_urgency_metrics,
 )
-from backend.app.main import create_app, require_authenticated_user
+from backend.app.main import create_app, get_current_user
 from backend.app.security import SecretBox
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -580,7 +580,7 @@ def test_concurrent_upsert_update_never_overwrites_edited_or_dismissed(clean_pg:
 def test_postgres_personal_todo_manual_reorder_and_bulk_dismiss_undo(clean_pg: dict[str, str]):
     uid = _seed_user(clean_pg["admin"], "planner@campus.edu")
     app = create_app(_make_settings(clean_pg["backend"]))
-    app.dependency_overrides[require_authenticated_user] = lambda: {
+    app.dependency_overrides[get_current_user] = lambda: {
         "id": uid,
         "email": "planner@campus.edu",
         "display_name": "Planner",
@@ -678,7 +678,7 @@ def test_postgres_personal_todo_manual_reorder_and_bulk_dismiss_undo(clean_pg: d
 def test_postgres_calendar_dots_match_active_section_rows(clean_pg: dict[str, str]):
     uid = _seed_user(clean_pg["admin"], "cal@campus.edu")
     app = create_app(_make_settings(clean_pg["backend"]))
-    app.dependency_overrides[require_authenticated_user] = lambda: {"id": uid, "email": "cal@campus.edu"}
+    app.dependency_overrides[get_current_user] = lambda: {"id": uid, "email": "cal@campus.edu"}
     now_utc = datetime.now(timezone.utc)
     d1 = (now_utc + timedelta(days=2)).astimezone(ZoneInfo("Asia/Kolkata")).date().isoformat()
     d2 = (now_utc + timedelta(days=5)).astimezone(ZoneInfo("Asia/Kolkata")).date().isoformat()
@@ -791,7 +791,7 @@ def test_multi_user_rls_isolation_even_without_where_user_id(clean_pg: dict[str,
     # API routes enforce user isolation too
     current_user: dict[str, Any] = {"id": alice_id, "email": "alice@campus.edu"}
     app = create_app(_make_settings(clean_pg["backend"]))
-    app.dependency_overrides[require_authenticated_user] = lambda: current_user
+    app.dependency_overrides[get_current_user] = lambda: current_user
     with TestClient(app) as client:
         alice_items = client.get("/api/updates", params={"include_past": "true"}).json()["items"]
         assert [r["title"] for r in alice_items] == ["Alice Jury"]
@@ -1005,7 +1005,7 @@ def test_sql_python_lifecycle_and_urgency_parity_across_timezones(
 def test_bootstrap_endpoint_parity_and_constant_query_count(clean_pg: dict[str, str]):
     uid = _seed_user(clean_pg["admin"], "bootstrap@campus.edu")
     app = create_app(_make_settings(clean_pg["backend"]))
-    app.dependency_overrides[require_authenticated_user] = lambda: {
+    app.dependency_overrides[get_current_user] = lambda: {
         "id": uid,
         "email": "bootstrap@campus.edu",
         "display_name": "Boot",

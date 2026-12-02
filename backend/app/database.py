@@ -546,6 +546,57 @@ class Database:
                 conn.execute(f"DELETE FROM public.{tbl} WHERE user_id = %s::uuid", (user_id,))
             conn.execute("DELETE FROM public.profiles WHERE id = %s::uuid", (user_id,))
 
+    def get_user_export(self, user_id: str) -> dict[str, Any]:
+        """Export all user-owned planner data in JSON form, strictly excluding secrets."""
+        with self.user_transaction(user_id) as conn:
+            profile_row = conn.execute(
+                "SELECT * FROM public.profiles WHERE id = %s::uuid",
+                (user_id,),
+            ).fetchone()
+            groups_rows = conn.execute(
+                "SELECT * FROM public.monitored_groups WHERE user_id = %s::uuid ORDER BY created_at ASC, id ASC",
+                (user_id,),
+            ).fetchall()
+            updates_rows = conn.execute(
+                "SELECT * FROM public.updates WHERE user_id = %s::uuid ORDER BY created_at ASC, id ASC",
+                (user_id,),
+            ).fetchall()
+            state_rows = conn.execute(
+                "SELECT key, value, updated_at FROM public.user_state WHERE user_id = %s::uuid ORDER BY key ASC",
+                (user_id,),
+            ).fetchall()
+            usage_rows = conn.execute(
+                "SELECT usage_date, requests_count, messages_processed FROM public.user_api_usage WHERE user_id = %s::uuid ORDER BY usage_date DESC",
+                (user_id,),
+            ).fetchall()
+            jobs_rows = conn.execute(
+                "SELECT id, status, requested_at, started_at, finished_at, last_error, created_at FROM public.sync_jobs WHERE user_id = %s::uuid ORDER BY created_at DESC LIMIT 50",
+                (user_id,),
+            ).fetchall()
+            tg_row = conn.execute(
+                "SELECT telegram_phone_hint, telegram_display_name, status, last_error, updated_at FROM public.telegram_connections WHERE user_id = %s::uuid",
+                (user_id,),
+            ).fetchone()
+            gem_row = conn.execute(
+                "SELECT gemini_key_hint, gemini_key_status, last_error, updated_at FROM public.user_secrets WHERE user_id = %s::uuid",
+                (user_id,),
+            ).fetchone()
+
+        return {
+            "ok": True,
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "profile": self._profile_to_dict(profile_row) if profile_row else None,
+            "connections": {
+                "telegram": self._normalize_row(tg_row) if tg_row else {"status": "disconnected"},
+                "gemini": self._normalize_row(gem_row) if gem_row else {"gemini_key_status": "unset"},
+            },
+            "monitored_groups": [self._normalize_row(r) for r in groups_rows],
+            "updates": [self._row_to_dict(r) for r in updates_rows],
+            "user_state": [self._normalize_row(r) for r in state_rows],
+            "api_usage": [self._normalize_row(r) for r in usage_rows],
+            "sync_jobs": [self._normalize_row(r) for r in jobs_rows],
+        }
+
     # ------------------------------------------------------------------
     # Telegram Interactive OTP Flow
     # ------------------------------------------------------------------

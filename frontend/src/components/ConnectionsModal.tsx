@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
+import { apiFetch } from '../lib/apiClient'
 import type { MonitoredGroup, StatusInfo, TelegramDialogItem } from '../types'
 
 interface ConnectionsModalProps {
@@ -97,7 +98,7 @@ export function ConnectionsModal({
     setGeminiErr(null)
     setGeminiMsg(null)
     try {
-      const res = await fetch('/api/connections/gemini', {
+      const res = await apiFetch('/api/connections/gemini', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ api_key: geminiInput.trim() }),
@@ -118,7 +119,7 @@ export function ConnectionsModal({
     setGeminiBusy(true)
     setGeminiErr(null)
     try {
-      await fetch('/api/connections/gemini', { method: 'DELETE' })
+      await apiFetch('/api/connections/gemini', { method: 'DELETE' })
       setGeminiMsg('Removed Gemini API key')
       await onUpdated()
     } finally {
@@ -136,7 +137,7 @@ export function ConnectionsModal({
       if (!Number.isInteger(apiIdNum) || apiIdNum <= 0) {
         throw new Error('Telegram API ID must be a valid positive number')
       }
-      const res = await fetch('/api/connections/telegram/start', {
+      const res = await apiFetch('/api/connections/telegram/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -163,7 +164,7 @@ export function ConnectionsModal({
     setTgBusy(true)
     setTgErr(null)
     try {
-      const res = await fetch('/api/connections/telegram/verify', {
+      const res = await apiFetch('/api/connections/telegram/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -198,7 +199,7 @@ export function ConnectionsModal({
     setTgBusy(true)
     setTgErr(null)
     try {
-      await fetch('/api/connections/telegram/disconnect', { method: 'POST' })
+      await apiFetch('/api/connections/telegram/disconnect', { method: 'POST' })
       setDialogs([])
       setTgMsg('Telegram disconnected')
       await onUpdated()
@@ -211,7 +212,7 @@ export function ConnectionsModal({
     setDialogsLoading(true)
     setGroupsErr(null)
     try {
-      const res = await fetch('/api/connections/telegram/dialogs')
+      const res = await apiFetch('/api/connections/telegram/dialogs')
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.detail || 'Failed to load your Telegram groups')
       const items: TelegramDialogItem[] = data.dialogs || []
@@ -266,7 +267,7 @@ export function ConnectionsModal({
         title,
         enabled: true,
       }))
-      const res = await fetch('/api/groups', {
+      const res = await apiFetch('/api/groups', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ groups: groupsPayload }),
@@ -292,7 +293,7 @@ export function ConnectionsModal({
     setGroupsSaving(true)
     setGroupsErr(null)
     try {
-      const res = await fetch('/api/groups/manual', {
+      const res = await apiFetch('/api/groups/manual', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

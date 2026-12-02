@@ -28,8 +28,13 @@ def _parse_vip_senders(raw: str) -> dict[str, str]:
     return mapping
 
 
-def _parse_csv(raw: str) -> list[str]:
-    return [item.strip() for item in raw.split(",") if item.strip()]
+def _parse_origins(raw: str) -> list[str]:
+    origins: list[str] = []
+    for item in raw.split(","):
+        cleaned = item.strip().rstrip("/")
+        if cleaned and cleaned != "*":
+            origins.append(cleaned)
+    return origins
 
 
 def _safe_timezone(raw: str) -> str:
@@ -110,7 +115,7 @@ def get_settings() -> Settings:
         supabase_url=os.getenv("SUPABASE_URL", "").strip().rstrip("/"),
         supabase_service_role_key=service_key,
         supabase_jwt_secret=os.getenv("SUPABASE_JWT_SECRET", "").strip(),
-        allowed_origins=_parse_csv(os.getenv("ALLOWED_ORIGINS", "")),
+        allowed_origins=_parse_origins(os.getenv("ALLOWED_ORIGINS", "")),
         app_env=app_env,
         app_encryption_key=os.getenv("APP_ENCRYPTION_KEY", "").strip(),
         app_encryption_key_old=os.getenv("APP_ENCRYPTION_KEY_OLD", "").strip(),
