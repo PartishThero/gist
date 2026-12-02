@@ -56,10 +56,25 @@ async def run_worker_once(
     stale_running_seconds: int = 360,
     enqueue_scheduled: bool = True,
     max_jobs: int | None = None,
+    run_purge: bool = False,
 ) -> dict[str, Any]:
-    """Reap expired leases, optionally enqueue due users, and process queued sync jobs within budget."""
+    """Reap expired leases, optionally enqueue/purge, and process queued sync jobs within budget."""
     resolved_holder = holder_id or _default_holder_id()
     deadline = time.monotonic() + max(1.0, float(time_budget_seconds))
+
+    purge_res: dict[str, int] | None = None
+    if run_purge:
+        purge_res = await asyncio.to_thread(
+            db.purge_expired_rows,
+            sync_job_retention_days=settings.sync_job_retention_days,
+        )
+        logger.info(
+            "Purged expired rows: flows=%d rate_limits=%d sync_jobs=%d sync_leases=%d",
+            purge_res["telegram_login_flows"],
+            purge_res["rate_limits"],
+            purge_res["sync_jobs"],
+            purge_res["sync_leases"],
+        )
 
     # Keepalive query & expired lease cleanup
     reap_res = await asyncio.to_thread(
@@ -202,11 +217,17 @@ async def run_worker_once(
     return {
         "ok": True,
         "holder_id": resolved_holder,
+        "purge": purge_res,
         "reap": reap_res,
         "enqueued": enqueued_count,
         "processed_count": len(processed),
         "processed": processed,
     }
+
+
+def _in_daily_purge_window(now_utc: datetime | None = None) -> bool:
+    dt = now_utc or datetime.now(timezone.utc)
+    return dt.hour == 0 and dt.minute < 15
 
 
 async def _run_cli(args: argparse.Namespace) -> int:
@@ -223,6 +244,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
         env_key=settings.app_encryption_key,
         old_env_key=settings.app_encryption_key_old,
         require_key=True,
+        strict_fernet=settings.is_production,
     )
     stop_event = asyncio.Event()
 
@@ -235,7 +257,22 @@ async def _run_cli(args: argparse.Namespace) -> int:
                 pass
 
     with Database(dsn, min_size=1, max_size=4) as db:
+        if args.purge_only:
+            purge_res = await asyncio.to_thread(
+                db.purge_expired_rows,
+                sync_job_retention_days=settings.sync_job_retention_days,
+            )
+            logger.info(
+                "Purged expired rows: flows=%d rate_limits=%d sync_jobs=%d sync_leases=%d",
+                purge_res["telegram_login_flows"],
+                purge_res["rate_limits"],
+                purge_res["sync_jobs"],
+                purge_res["sync_leases"],
+            )
+            return 0
+
         if not args.loop:
+            should_purge = bool(args.purge or _in_daily_purge_window())
             summary = await run_worker_once(
                 db,
                 secret_box,
@@ -244,6 +281,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
                 lease_ttl_seconds=args.lease_ttl_seconds,
                 stale_running_seconds=args.stale_running_seconds,
                 enqueue_scheduled=not args.no_enqueue,
+                run_purge=should_purge,
             )
             logger.info(
                 "Worker run complete: enqueued=%d processed=%d",
@@ -253,9 +291,11 @@ async def _run_cli(args: argparse.Namespace) -> int:
             return 0
 
         next_schedule_at = 0.0
+        next_purge_at = 0.0
         while not stop_event.is_set():
             now_m = time.monotonic()
             should_enqueue = (not args.no_enqueue) and (now_m >= next_schedule_at)
+            should_purge = bool(args.purge) or (now_m >= next_purge_at)
             summary = await run_worker_once(
                 db,
                 secret_box,
@@ -264,9 +304,12 @@ async def _run_cli(args: argparse.Namespace) -> int:
                 lease_ttl_seconds=args.lease_ttl_seconds,
                 stale_running_seconds=args.stale_running_seconds,
                 enqueue_scheduled=should_enqueue,
+                run_purge=should_purge,
             )
             if should_enqueue:
                 next_schedule_at = now_m + max(60, args.schedule_interval_seconds)
+            if should_purge:
+                next_purge_at = now_m + 86400.0
             if stop_event.is_set():
                 break
             try:
@@ -287,6 +330,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lease-ttl-seconds", type=int, default=120, help="Distributed lease TTL seconds")
     parser.add_argument("--stale-running-seconds", type=int, default=360, help="Age before running jobs are reset")
     parser.add_argument("--no-enqueue", action="store_true", help="Only process existing queued jobs")
+    parser.add_argument("--purge", action="store_true", help="Run daily cleanup purge before processing queue")
+    parser.add_argument("--purge-only", action="store_true", help="Only purge expired rows and exit")
     parser.add_argument("--loop", action="store_true", help="Run continuously on an always-on host")
     parser.add_argument("--poll-interval-seconds", type=int, default=15, help="Queue poll interval in --loop mode")
     parser.add_argument("--schedule-interval-seconds", type=int, default=600, help="Scheduled enqueue cadence in --loop mode")

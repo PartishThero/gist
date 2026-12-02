@@ -104,7 +104,7 @@ export function ConnectionsModal({
         body: JSON.stringify({ api_key: geminiInput.trim() }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.detail || 'Could not save Gemini key')
+      if (!res.ok) throw new Error(data.message || data.detail || 'Could not save Gemini key')
       setGeminiInput('')
       setGeminiMsg(`Saved key (${data.gemini_key_hint || 'encrypted'})`)
       await onUpdated()
@@ -147,7 +147,7 @@ export function ConnectionsModal({
         }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.detail || 'Could not send Telegram verification code')
+      if (!res.ok) throw new Error(data.message || data.detail || 'Could not send Telegram verification code')
       setFlowId(data.flow_id)
       setTgStep('code')
       setTgMsg('Verification code sent to your Telegram app.')
@@ -174,7 +174,7 @@ export function ConnectionsModal({
         }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.detail || 'Verification failed')
+      if (!res.ok) throw new Error(data.message || data.detail || 'Verification failed')
 
       if (data.status === 'password_required') {
         setTgStep('password')
@@ -214,7 +214,7 @@ export function ConnectionsModal({
     try {
       const res = await apiFetch('/api/connections/telegram/dialogs')
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.detail || 'Failed to load your Telegram groups')
+      if (!res.ok) throw new Error(data.message || data.detail || 'Failed to load your Telegram groups')
       const items: TelegramDialogItem[] = data.dialogs || []
       setDialogs(items)
       setSelectedChats((prev) => {
@@ -273,7 +273,7 @@ export function ConnectionsModal({
         body: JSON.stringify({ groups: groupsPayload }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.detail || 'Could not save monitored groups')
+      if (!res.ok) throw new Error(data.message || data.detail || 'Could not save monitored groups')
       setGroupsMsg(`Monitoring ${groupsPayload.length} group(s).`)
       await onUpdated()
       if (andSync) {
@@ -302,7 +302,7 @@ export function ConnectionsModal({
         }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.detail || 'Failed to add group')
+      if (!res.ok) throw new Error(data.message || data.detail || 'Failed to add group')
       if (data.group) {
         setSelectedChats((prev) => new Map(prev).set(data.group.chat_id, data.group.title))
       }

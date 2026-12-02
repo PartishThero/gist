@@ -128,11 +128,11 @@ export function AuthScreen({
     }
 
     if (mode === 'reset') {
-      if (password.length < 8) {
-        setError('Password must be at least 8 characters long.')
+      if (!password.trim() || password.trim().length < 8) {
+        setError('Password must be at least 8 non-space characters.')
         return
       }
-      if (password !== confirmPassword) {
+      if (!confirmPassword.trim() || password !== confirmPassword) {
         setError('New passwords do not match.')
         return
       }
@@ -178,11 +178,11 @@ export function AuthScreen({
     }
 
     if (mode === 'signup') {
-      if (password.length < 8) {
-        setError('Password must be at least 8 characters long.')
+      if (!password.trim() || password.trim().length < 8) {
+        setError('Password must be at least 8 non-space characters.')
         return
       }
-      if (password !== confirmPassword) {
+      if (!confirmPassword.trim() || password !== confirmPassword) {
         setError('Passwords do not match.')
         return
       }

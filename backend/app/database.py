@@ -228,9 +228,57 @@ def _sanitize_like_pattern(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _lifecycle_cte_sql(extra_where_sql: str = "") -> str:
-    """Return SQL CTE computing lifecycle, effective_urgency, and is_urgent identically to Python."""
-    return f"""
+def _build_lifecycle_filter_params(
+    *,
+    user_id: str,
+    tz_name: str,
+    now_dt: datetime,
+    info_archive_days: int,
+    section: str | None = None,
+    status: str | None = None,
+    kind: str | None = None,
+    subject: list[str] | str | None = None,
+    tag: str | None = None,
+    event_date: date | None = None,
+    undated_only: bool = False,
+    search: str | None = None,
+    has_attachment: bool | None = None,
+    sender: str | None = None,
+    group_id: str | None = None,
+    include_demo: bool | None = None,
+) -> dict[str, Any]:
+    subj_list: list[str] | None = None
+    if subject:
+        cleaned_subjects = [
+            s.strip().lower()
+            for s in (subject if isinstance(subject, list) else subject.split(","))
+            if s.strip()
+        ]
+        if cleaned_subjects:
+            subj_list = cleaned_subjects
+
+    return {
+        "user_id": user_id,
+        "tz_name": tz_name,
+        "now_utc": now_dt,
+        "info_archive_days": int(info_archive_days),
+        "hide_demo_when_real": include_demo is None,
+        "exclude_demo": include_demo is False,
+        "filter_group_id": group_id,
+        "filter_section": section if (section and section != "all") else None,
+        "filter_status": status if (status and status != "all") else None,
+        "filter_kind": kind if (kind and kind != "all") else None,
+        "filter_subjects": subj_list,
+        "filter_tag": tag if (tag and tag != "ALL") else None,
+        "filter_undated": bool(undated_only),
+        "filter_event_date": event_date,
+        "filter_has_attachment": has_attachment is True,
+        "filter_sender_like": f"%{_sanitize_like_pattern(sender.strip().lower())}%" if (sender and sender.strip()) else None,
+        "filter_search_like": f"%{_sanitize_like_pattern(search.strip().lower())}%" if (search and search.strip()) else None,
+    }
+
+
+_LIFECYCLE_CTE_SQL = """
     WITH base AS (
         SELECT
             u.*,
@@ -255,7 +303,35 @@ def _lifecycle_cte_sql(extra_where_sql: str = "") -> str:
         FROM public.updates u
         WHERE u.user_id = %(user_id)s::uuid
           AND u.dismissed_at IS NULL
-          {extra_where_sql}
+          AND (
+              NOT %(hide_demo_when_real)s
+              OR NOT u.is_demo
+              OR NOT EXISTS (
+                  SELECT 1 FROM public.updates r
+                  WHERE r.user_id = %(user_id)s::uuid AND NOT r.is_demo AND r.dismissed_at IS NULL
+              )
+          )
+          AND (NOT %(exclude_demo)s OR NOT u.is_demo)
+          AND (%(filter_group_id)s::uuid IS NULL OR u.group_id = %(filter_group_id)s::uuid)
+          AND (%(filter_section)s::text IS NULL OR u.section = %(filter_section)s::text)
+          AND (%(filter_status)s::text IS NULL OR u.status = %(filter_status)s::text)
+          AND (%(filter_kind)s::text IS NULL OR u.kind = %(filter_kind)s::text)
+          AND (%(filter_subjects)s::text[] IS NULL OR LOWER(COALESCE(u.subject, '')) = ANY(%(filter_subjects)s::text[]))
+          AND (%(filter_tag)s::text IS NULL OR u.tag = %(filter_tag)s::text)
+          AND (NOT %(filter_undated)s OR u.due_date IS NULL)
+          AND (%(filter_event_date)s::date IS NULL OR u.due_date = %(filter_event_date)s::date)
+          AND (NOT %(filter_has_attachment)s OR u.attachment_name != '')
+          AND (%(filter_sender_like)s::text IS NULL OR LOWER(u.sender_name) LIKE %(filter_sender_like)s::text ESCAPE '\\')
+          AND (
+              %(filter_search_like)s::text IS NULL
+              OR LOWER(u.title) LIKE %(filter_search_like)s::text ESCAPE '\\'
+              OR LOWER(u.summary) LIKE %(filter_search_like)s::text ESCAPE '\\'
+              OR LOWER(u.sender_name) LIKE %(filter_search_like)s::text ESCAPE '\\'
+              OR LOWER(u.attachment_name) LIKE %(filter_search_like)s::text ESCAPE '\\'
+              OR LOWER(u.original_excerpt) LIKE %(filter_search_like)s::text ESCAPE '\\'
+              OR LOWER(COALESCE(u.subject, '')) LIKE %(filter_search_like)s::text ESCAPE '\\'
+              OR LOWER(COALESCE(u.group_title, '')) LIKE %(filter_search_like)s::text ESCAPE '\\'
+          )
     ),
     with_lc AS (
         SELECT
@@ -318,7 +394,7 @@ def _lifecycle_cte_sql(extra_where_sql: str = "") -> str:
             END AS is_urgent
         FROM enriched e
     )
-    """
+"""
 
 
 class Database:
@@ -533,17 +609,14 @@ class Database:
     def delete_user_data(self, user_id: str) -> None:
         """Delete all application rows belonging to a user inside an RLS-scoped transaction."""
         with self.user_transaction(user_id) as conn:
-            for tbl in (
-                "updates",
-                "monitored_groups",
-                "telegram_login_flows",
-                "telegram_connections",
-                "user_secrets",
-                "user_state",
-                "user_api_usage",
-                "sync_jobs",
-            ):
-                conn.execute(f"DELETE FROM public.{tbl} WHERE user_id = %s::uuid", (user_id,))
+            conn.execute("DELETE FROM public.updates WHERE user_id = %s::uuid", (user_id,))
+            conn.execute("DELETE FROM public.monitored_groups WHERE user_id = %s::uuid", (user_id,))
+            conn.execute("DELETE FROM public.telegram_login_flows WHERE user_id = %s::uuid", (user_id,))
+            conn.execute("DELETE FROM public.telegram_connections WHERE user_id = %s::uuid", (user_id,))
+            conn.execute("DELETE FROM public.user_secrets WHERE user_id = %s::uuid", (user_id,))
+            conn.execute("DELETE FROM public.user_state WHERE user_id = %s::uuid", (user_id,))
+            conn.execute("DELETE FROM public.user_api_usage WHERE user_id = %s::uuid", (user_id,))
+            conn.execute("DELETE FROM public.sync_jobs WHERE user_id = %s::uuid", (user_id,))
             conn.execute("DELETE FROM public.profiles WHERE id = %s::uuid", (user_id,))
 
     def get_user_export(self, user_id: str) -> dict[str, Any]:
@@ -679,10 +752,11 @@ class Database:
         user_id: str,
         *,
         enabled_only: bool = False,
+        limit: int = 500,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
-        clause = "AND g.enabled = true" if enabled_only else ""
         rows = conn.execute(
-            f"""
+            """
             SELECT
                 g.*,
                 COUNT(u.id) FILTER (WHERE u.dismissed_at IS NULL AND NOT u.is_demo)::int AS item_count
@@ -690,11 +764,12 @@ class Database:
             LEFT JOIN public.updates u
               ON u.group_id = g.id AND u.user_id = g.user_id
             WHERE g.user_id = %s::uuid
-              {clause}
+              AND (NOT %s OR g.enabled = true)
             GROUP BY g.id
             ORDER BY g.enabled DESC, g.created_at ASC, g.id ASC
+            LIMIT %s OFFSET %s
             """,
-            (user_id,),
+            (user_id, bool(enabled_only), int(limit), int(offset)),
         ).fetchall()
         out: list[dict[str, Any]] = []
         for r in rows:
@@ -704,9 +779,22 @@ class Database:
             out.append(d)
         return out
 
-    def list_monitored_groups(self, user_id: str, enabled_only: bool = False) -> list[dict[str, Any]]:
+    def list_monitored_groups(
+        self,
+        user_id: str,
+        enabled_only: bool = False,
+        *,
+        limit: int = 500,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
         with self.user_transaction(user_id) as conn:
-            return self._query_monitored_groups(conn, user_id, enabled_only=enabled_only)
+            return self._query_monitored_groups(
+                conn,
+                user_id,
+                enabled_only=enabled_only,
+                limit=limit,
+                offset=offset,
+            )
 
     def save_monitored_groups(self, user_id: str, groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Upsert selected monitored groups and disable unselected ones while preserving cursors."""
@@ -990,39 +1078,7 @@ class Database:
         sources = item.get("source_msg_ids") or ([primary_msg_id] if primary_msg_id is not None else [])
         history = item.get("history") or []
 
-        conflict_clause = (
-            """
-            ON CONFLICT (user_id, group_id, primary_msg_id) DO UPDATE SET
-                group_title = EXCLUDED.group_title,
-                section = EXCLUDED.section,
-                tag = EXCLUDED.tag,
-                kind = EXCLUDED.kind,
-                subject = EXCLUDED.subject,
-                title = EXCLUDED.title,
-                summary = EXCLUDED.summary,
-                urgency = EXCLUDED.urgency,
-                due_date = EXCLUDED.due_date,
-                due_time = EXCLUDED.due_time,
-                confidence = EXCLUDED.confidence,
-                sender_name = EXCLUDED.sender_name,
-                sender_role = EXCLUDED.sender_role,
-                source_msg_ids = EXCLUDED.source_msg_ids,
-                attachment_name = EXCLUDED.attachment_name,
-                original_excerpt = EXCLUDED.original_excerpt,
-                telegram_link = EXCLUDED.telegram_link
-            WHERE NOT public.updates.edited_by_user
-              AND public.updates.dismissed_at IS NULL
-            """
-            if gid is not None and primary_msg_id is not None
-            else (
-                "ON CONFLICT (user_id, primary_msg_id) WHERE group_id IS NULL AND primary_msg_id IS NOT NULL DO NOTHING"
-                if primary_msg_id is not None
-                else ""
-            )
-        )
-
-        row = conn.execute(
-            f"""
+        base_insert_sql = """
             INSERT INTO public.updates (
                 user_id, group_id, group_title,
                 section, tag, kind, subject, title, summary, urgency,
@@ -1040,9 +1096,44 @@ class Database:
                 %s, %s, %s, %s, %s,
                 %s, %s
             )
-            {conflict_clause}
-            RETURNING id
-            """,
+        """
+        if gid is not None and primary_msg_id is not None:
+            upsert_sql = (
+                base_insert_sql
+                + """
+                ON CONFLICT (user_id, group_id, primary_msg_id) DO UPDATE SET
+                    group_title = EXCLUDED.group_title,
+                    section = EXCLUDED.section,
+                    tag = EXCLUDED.tag,
+                    kind = EXCLUDED.kind,
+                    subject = EXCLUDED.subject,
+                    title = EXCLUDED.title,
+                    summary = EXCLUDED.summary,
+                    urgency = EXCLUDED.urgency,
+                    due_date = EXCLUDED.due_date,
+                    due_time = EXCLUDED.due_time,
+                    confidence = EXCLUDED.confidence,
+                    sender_name = EXCLUDED.sender_name,
+                    sender_role = EXCLUDED.sender_role,
+                    source_msg_ids = EXCLUDED.source_msg_ids,
+                    attachment_name = EXCLUDED.attachment_name,
+                    original_excerpt = EXCLUDED.original_excerpt,
+                    telegram_link = EXCLUDED.telegram_link
+                WHERE NOT public.updates.edited_by_user
+                  AND public.updates.dismissed_at IS NULL
+                RETURNING id
+                """
+            )
+        elif primary_msg_id is not None:
+            upsert_sql = (
+                base_insert_sql
+                + " ON CONFLICT (user_id, primary_msg_id) WHERE group_id IS NULL AND primary_msg_id IS NOT NULL DO NOTHING RETURNING id"
+            )
+        else:
+            upsert_sql = base_insert_sql + " RETURNING id"
+
+        row = conn.execute(
+            upsert_sql,
             (
                 user_id,
                 gid,
@@ -1372,6 +1463,14 @@ class Database:
             ).fetchone()
             return self._row_to_dict(row) if row else None
 
+    def get_update(self, update_id: str, *, user_id: str) -> dict[str, Any] | None:
+        with self.user_transaction(user_id) as conn:
+            row = conn.execute(
+                "SELECT * FROM public.updates WHERE id = %s::uuid AND user_id = %s::uuid",
+                (update_id, user_id),
+            ).fetchone()
+            return self._row_to_dict(row) if row else None
+
     def edit_update(self, update_id: str, fields: dict[str, Any], *, user_id: str) -> dict[str, Any] | None:
         allowed = {"title", "summary", "due_date", "due_time", "section", "kind", "subject"}
         updates_map: dict[str, Any] = {}
@@ -1387,13 +1486,41 @@ class Database:
         if not updates_map:
             return None
 
-        updates_map["edited_by_user"] = True
-        set_clause = ", ".join(f"{k} = %s" for k in updates_map)
-        params = list(updates_map.values()) + [update_id, user_id]
+        params = {
+            "id": update_id,
+            "user_id": user_id,
+            "set_title": "title" in updates_map,
+            "title": updates_map.get("title"),
+            "set_summary": "summary" in updates_map,
+            "summary": updates_map.get("summary"),
+            "set_due_date": "due_date" in updates_map,
+            "due_date": updates_map.get("due_date"),
+            "set_due_time": "due_time" in updates_map,
+            "due_time": updates_map.get("due_time"),
+            "set_section": "section" in updates_map,
+            "section": updates_map.get("section"),
+            "set_kind": "kind" in updates_map,
+            "kind": updates_map.get("kind"),
+            "set_subject": "subject" in updates_map,
+            "subject": updates_map.get("subject"),
+        }
 
         with self.user_transaction(user_id) as conn:
             row = conn.execute(
-                f"UPDATE public.updates SET {set_clause} WHERE id = %s::uuid AND user_id = %s::uuid RETURNING *",
+                """
+                UPDATE public.updates
+                SET
+                    title = CASE WHEN %(set_title)s THEN %(title)s::text ELSE title END,
+                    summary = CASE WHEN %(set_summary)s THEN %(summary)s::text ELSE summary END,
+                    due_date = CASE WHEN %(set_due_date)s THEN %(due_date)s::date ELSE due_date END,
+                    due_time = CASE WHEN %(set_due_time)s THEN %(due_time)s::time ELSE due_time END,
+                    section = CASE WHEN %(set_section)s THEN %(section)s::text ELSE section END,
+                    kind = CASE WHEN %(set_kind)s THEN %(kind)s::text ELSE kind END,
+                    subject = CASE WHEN %(set_subject)s THEN %(subject)s::text ELSE subject END,
+                    edited_by_user = true
+                WHERE id = %(id)s::uuid AND user_id = %(user_id)s::uuid
+                RETURNING *
+                """,
                 params,
             ).fetchone()
             return self._row_to_dict(row) if row else None
@@ -1545,35 +1672,29 @@ class Database:
         user_id: str,
     ) -> list[str]:
         now_dt = parse_dt_utc(now_utc) if now_utc else datetime.now(timezone.utc)
-        extra_clauses: list[str] = []
-        params: dict[str, Any] = {
-            "user_id": user_id,
-            "tz_name": tz_name,
-            "now_utc": now_dt,
-            "info_archive_days": info_archive_days,
-        }
-        if section and section != "all":
-            extra_clauses.append("AND u.section = %(section)s")
-            params["section"] = section
-        if group_id is not None:
-            extra_clauses.append("AND u.group_id = %(group_id)s::uuid")
-            params["group_id"] = group_id
-
-        cte = _lifecycle_cte_sql(" ".join(extra_clauses))
+        params = _build_lifecycle_filter_params(
+            user_id=user_id,
+            tz_name=tz_name,
+            now_dt=now_dt,
+            info_archive_days=info_archive_days,
+            section=section,
+            group_id=group_id,
+            include_demo=True,
+        )
+        sql = (
+            _LIFECYCLE_CTE_SQL
+            + """
+            UPDATE public.updates target
+            SET dismissed_at = now()
+            FROM final_rows f
+            WHERE target.id = f.id
+              AND target.user_id = %(user_id)s::uuid
+              AND f.lifecycle = 'past'
+            RETURNING target.id
+            """
+        )
         with self.user_transaction(user_id) as conn:
-            rows = conn.execute(
-                f"""
-                {cte}
-                UPDATE public.updates target
-                SET dismissed_at = now()
-                FROM final_rows f
-                WHERE target.id = f.id
-                  AND target.user_id = %(user_id)s::uuid
-                  AND f.lifecycle = 'past'
-                RETURNING target.id
-                """,
-                params,
-            ).fetchall()
+            rows = conn.execute(sql, params).fetchall()
             return [str(r["id"]) for r in rows]
 
     def dismiss_old_overdue(
@@ -1588,43 +1709,157 @@ class Database:
         user_id: str,
     ) -> list[str]:
         now_dt = parse_dt_utc(now_utc) if now_utc else datetime.now(timezone.utc)
-        extra_clauses: list[str] = []
-        params: dict[str, Any] = {
-            "user_id": user_id,
-            "tz_name": tz_name,
-            "now_utc": now_dt,
-            "info_archive_days": info_archive_days,
-            "min_days": int(min_days),
-        }
-        if section and section != "all":
-            extra_clauses.append("AND u.section = %(section)s")
-            params["section"] = section
-        if group_id is not None:
-            extra_clauses.append("AND u.group_id = %(group_id)s::uuid")
-            params["group_id"] = group_id
-
-        cte = _lifecycle_cte_sql(" ".join(extra_clauses))
+        params = _build_lifecycle_filter_params(
+            user_id=user_id,
+            tz_name=tz_name,
+            now_dt=now_dt,
+            info_archive_days=info_archive_days,
+            section=section,
+            group_id=group_id,
+            include_demo=True,
+        )
+        params["min_days"] = int(min_days)
+        sql = (
+            _LIFECYCLE_CTE_SQL
+            + """
+            UPDATE public.updates target
+            SET dismissed_at = now()
+            FROM final_rows f
+            WHERE target.id = f.id
+              AND target.user_id = %(user_id)s::uuid
+              AND f.lifecycle = 'overdue'
+              AND f.due_date IS NOT NULL
+              AND (f.today_tz - f.due_date) >= %(min_days)s
+            RETURNING target.id
+            """
+        )
         with self.user_transaction(user_id) as conn:
-            rows = conn.execute(
-                f"""
-                {cte}
-                UPDATE public.updates target
-                SET dismissed_at = now()
-                FROM final_rows f
-                WHERE target.id = f.id
-                  AND target.user_id = %(user_id)s::uuid
-                  AND f.lifecycle = 'overdue'
-                  AND f.due_date IS NOT NULL
-                  AND (f.today_tz - f.due_date) >= %(min_days)s
-                RETURNING target.id
-                """,
-                params,
-            ).fetchall()
+            rows = conn.execute(sql, params).fetchall()
             return [str(r["id"]) for r in rows]
 
     # ------------------------------------------------------------------
     # SQL-Computed Query Paths: list_updates, get_counts, get_bootstrap
     # ------------------------------------------------------------------
+
+    def _query_updates_with_total_in_conn(
+        self,
+        conn: psycopg.Connection[dict[str, Any]],
+        *,
+        user_id: str,
+        section: str | None = None,
+        status: str | None = None,
+        kind: str | None = None,
+        subject: list[str] | str | None = None,
+        tag: str | None = None,
+        event_date: str | None = None,
+        search: str | None = None,
+        min_urgency: int | None = None,
+        has_attachment: bool | None = None,
+        sender: str | None = None,
+        group_id: str | None = None,
+        include_past: bool = False,
+        include_demo: bool | None = None,
+        tz_name: str = "Asia/Kolkata",
+        now_utc: datetime | None = None,
+        info_archive_days: int = 7,
+        last_visit_dt: datetime | None = None,
+        limit: int = 200,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        now_dt = parse_dt_utc(now_utc) if now_utc else datetime.now(timezone.utc)
+        undated_only = event_date == "undated"
+        parsed_event_date: date | None = None
+        if event_date and not undated_only:
+            parsed_event_date = _coerce_date(event_date)
+            if parsed_event_date is None:
+                return [], 0
+
+        params = _build_lifecycle_filter_params(
+            user_id=user_id,
+            tz_name=tz_name,
+            now_dt=now_dt,
+            info_archive_days=info_archive_days,
+            section=section,
+            status=status,
+            kind=kind,
+            subject=subject,
+            tag=tag,
+            event_date=parsed_event_date,
+            undated_only=undated_only,
+            search=search,
+            has_attachment=has_attachment,
+            sender=sender,
+            group_id=group_id,
+            include_demo=include_demo,
+        )
+        params["exclude_past"] = not include_past
+        params["min_urgency"] = int(min_urgency) if min_urgency is not None else None
+        params["limit"] = int(limit)
+        params["offset"] = int(offset)
+
+        sql = (
+            _LIFECYCLE_CTE_SQL
+            + """
+            SELECT f.*, COUNT(*) OVER()::int AS _total_count
+            FROM final_rows f
+            WHERE (NOT %(exclude_past)s OR f.lifecycle != 'past')
+              AND (%(min_urgency)s::int IS NULL OR f.effective_urgency >= %(min_urgency)s::int)
+            ORDER BY
+                CASE WHEN f.lifecycle != 'past' THEN 0 ELSE 1 END,
+                CASE f.lifecycle
+                    WHEN 'overdue' THEN 0
+                    WHEN 'today' THEN 1
+                    WHEN 'tomorrow' THEN 2
+                    WHEN 'this_week' THEN 3
+                    WHEN 'later' THEN 4
+                    WHEN 'undated' THEN 5
+                    ELSE 6
+                END,
+                CASE WHEN f.status = 'pinned' THEN 0 ELSE 1 END,
+                CASE WHEN f.manual_order IS NOT NULL THEN 0 ELSE 1 END,
+                COALESCE(f.manual_order, 0),
+                CASE WHEN f.lifecycle = 'overdue' THEN -EXTRACT(EPOCH FROM f.due_date::timestamp) ELSE EXTRACT(EPOCH FROM COALESCE(f.due_date, DATE '9999-12-31')::timestamp) END,
+                CASE WHEN f.lifecycle = 'overdue' THEN -EXTRACT(EPOCH FROM COALESCE(f.due_time, TIME '00:00:00')) ELSE EXTRACT(EPOCH FROM COALESCE(f.due_time, TIME '23:59:00')) END,
+                -f.effective_urgency,
+                -EXTRACT(EPOCH FROM f.msg_timestamp)
+            LIMIT %(limit)s OFFSET %(offset)s
+            """
+        )
+        rows = conn.execute(sql, params).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            d = self._row_to_dict(r)
+            d["lifecycle"] = r["lifecycle"]
+            d["effective_urgency"] = int(r["effective_urgency"])
+            d["is_urgent"] = bool(r["is_urgent"])
+            d["archive_prompt"] = compute_archive_prompt(
+                d, d["lifecycle"], tz_name=tz_name, now_utc=now_dt
+            )
+            d["has_attachment"] = bool(d.get("attachment_name"))
+            if last_visit_dt and d.get("first_seen_at") and d["lifecycle"] != "past":
+                d["is_new"] = parse_dt_utc(d["first_seen_at"]) > last_visit_dt
+            else:
+                d["is_new"] = False
+            out.append(d)
+
+        if rows:
+            total = int(rows[0]["_total_count"])
+        elif int(offset) > 0:
+            count_row = conn.execute(
+                _LIFECYCLE_CTE_SQL
+                + """
+                SELECT COUNT(*)::int AS total_cnt
+                FROM final_rows f
+                WHERE (NOT %(exclude_past)s OR f.lifecycle != 'past')
+                  AND (%(min_urgency)s::int IS NULL OR f.effective_urgency >= %(min_urgency)s::int)
+                """,
+                params,
+            ).fetchone()
+            total = int(count_row["total_cnt"] if count_row else 0)
+        else:
+            total = 0
+
+        return out, total
 
     def _query_updates_in_conn(
         self,
@@ -1648,133 +1883,35 @@ class Database:
         now_utc: datetime | None = None,
         info_archive_days: int = 7,
         last_visit_dt: datetime | None = None,
-        limit: int = 500,
+        limit: int = 200,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
-        now_dt = parse_dt_utc(now_utc) if now_utc else datetime.now(timezone.utc)
-        extra_clauses: list[str] = []
-        params: dict[str, Any] = {
-            "user_id": user_id,
-            "tz_name": tz_name,
-            "now_utc": now_dt,
-            "info_archive_days": info_archive_days,
-            "limit": limit,
-            "offset": offset,
-        }
+        items, _total = self._query_updates_with_total_in_conn(
+            conn,
+            user_id=user_id,
+            section=section,
+            status=status,
+            kind=kind,
+            subject=subject,
+            tag=tag,
+            event_date=event_date,
+            search=search,
+            min_urgency=min_urgency,
+            has_attachment=has_attachment,
+            sender=sender,
+            group_id=group_id,
+            include_past=include_past,
+            include_demo=include_demo,
+            tz_name=tz_name,
+            now_utc=now_utc,
+            info_archive_days=info_archive_days,
+            last_visit_dt=last_visit_dt,
+            limit=limit,
+            offset=offset,
+        )
+        return items
 
-        if include_demo is False:
-            extra_clauses.append("AND NOT u.is_demo")
-        elif include_demo is None:
-            extra_clauses.append(
-                "AND (NOT u.is_demo OR NOT EXISTS ("
-                "SELECT 1 FROM public.updates r WHERE r.user_id = %(user_id)s::uuid AND NOT r.is_demo AND r.dismissed_at IS NULL))"
-            )
-
-        if group_id is not None:
-            extra_clauses.append("AND u.group_id = %(group_id)s::uuid")
-            params["group_id"] = group_id
-        if section and section != "all":
-            extra_clauses.append("AND u.section = %(section)s")
-            params["section"] = section
-        if status and status != "all":
-            extra_clauses.append("AND u.status = %(status)s")
-            params["status"] = status
-        if kind and kind != "all":
-            extra_clauses.append("AND u.kind = %(kind)s")
-            params["kind"] = kind
-        if subject:
-            subj_list = [
-                s.strip().lower()
-                for s in (subject if isinstance(subject, list) else subject.split(","))
-                if s.strip()
-            ]
-            if subj_list:
-                extra_clauses.append("AND LOWER(COALESCE(u.subject, '')) = ANY(%(subjects)s)")
-                params["subjects"] = subj_list
-        if tag and tag != "ALL":
-            extra_clauses.append("AND u.tag = %(tag)s")
-            params["tag"] = tag
-        if event_date:
-            if event_date == "undated":
-                extra_clauses.append("AND u.due_date IS NULL")
-            else:
-                d_val = _coerce_date(event_date)
-                if d_val is None:
-                    return []
-                extra_clauses.append("AND u.due_date = %(event_date)s")
-                params["event_date"] = d_val
-        if has_attachment is True:
-            extra_clauses.append("AND u.attachment_name != ''")
-        if sender:
-            extra_clauses.append("AND LOWER(u.sender_name) LIKE %(sender_like)s ESCAPE '\\'")
-            params["sender_like"] = f"%{_sanitize_like_pattern(sender.strip().lower())}%"
-        if search:
-            like = f"%{_sanitize_like_pattern(search.strip().lower())}%"
-            extra_clauses.append(
-                "AND (LOWER(u.title) LIKE %(search_like)s ESCAPE '\\' "
-                "OR LOWER(u.summary) LIKE %(search_like)s ESCAPE '\\' "
-                "OR LOWER(u.sender_name) LIKE %(search_like)s ESCAPE '\\' "
-                "OR LOWER(u.attachment_name) LIKE %(search_like)s ESCAPE '\\' "
-                "OR LOWER(u.original_excerpt) LIKE %(search_like)s ESCAPE '\\' "
-                "OR LOWER(COALESCE(u.subject, '')) LIKE %(search_like)s ESCAPE '\\' "
-                "OR LOWER(COALESCE(u.group_title, '')) LIKE %(search_like)s ESCAPE '\\')"
-            )
-            params["search_like"] = like
-
-        post_clauses: list[str] = []
-        if not include_past:
-            post_clauses.append("f.lifecycle != 'past'")
-        if min_urgency is not None:
-            post_clauses.append("f.effective_urgency >= %(min_urgency)s")
-            params["min_urgency"] = int(min_urgency)
-
-        post_where = f"WHERE {' AND '.join(post_clauses)}" if post_clauses else ""
-        cte = _lifecycle_cte_sql(" ".join(extra_clauses))
-
-        sql = f"""
-        {cte}
-        SELECT f.*
-        FROM final_rows f
-        {post_where}
-        ORDER BY
-            CASE WHEN f.lifecycle != 'past' THEN 0 ELSE 1 END,
-            CASE f.lifecycle
-                WHEN 'overdue' THEN 0
-                WHEN 'today' THEN 1
-                WHEN 'tomorrow' THEN 2
-                WHEN 'this_week' THEN 3
-                WHEN 'later' THEN 4
-                WHEN 'undated' THEN 5
-                ELSE 6
-            END,
-            CASE WHEN f.status = 'pinned' THEN 0 ELSE 1 END,
-            CASE WHEN f.manual_order IS NOT NULL THEN 0 ELSE 1 END,
-            COALESCE(f.manual_order, 0),
-            CASE WHEN f.lifecycle = 'overdue' THEN -EXTRACT(EPOCH FROM f.due_date::timestamp) ELSE EXTRACT(EPOCH FROM COALESCE(f.due_date, DATE '9999-12-31')::timestamp) END,
-            CASE WHEN f.lifecycle = 'overdue' THEN -EXTRACT(EPOCH FROM COALESCE(f.due_time, TIME '00:00:00')) ELSE EXTRACT(EPOCH FROM COALESCE(f.due_time, TIME '23:59:00')) END,
-            -f.effective_urgency,
-            -EXTRACT(EPOCH FROM f.msg_timestamp)
-        LIMIT %(limit)s OFFSET %(offset)s
-        """
-        rows = conn.execute(sql, params).fetchall()
-        out: list[dict[str, Any]] = []
-        for r in rows:
-            d = self._row_to_dict(r)
-            d["lifecycle"] = r["lifecycle"]
-            d["effective_urgency"] = int(r["effective_urgency"])
-            d["is_urgent"] = bool(r["is_urgent"])
-            d["archive_prompt"] = compute_archive_prompt(
-                d, d["lifecycle"], tz_name=tz_name, now_utc=now_dt
-            )
-            d["has_attachment"] = bool(d.get("attachment_name"))
-            if last_visit_dt and d.get("first_seen_at") and d["lifecycle"] != "past":
-                d["is_new"] = parse_dt_utc(d["first_seen_at"]) > last_visit_dt
-            else:
-                d["is_new"] = False
-            out.append(d)
-        return out
-
-    def list_updates(
+    def list_updates_paginated(
         self,
         section: str | None = None,
         status: str | None = None,
@@ -1794,16 +1931,16 @@ class Database:
         info_archive_days: int = 7,
         *,
         user_id: str,
-        limit: int = 500,
+        limit: int = 200,
         offset: int = 0,
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], int]:
         with self.user_transaction(user_id) as conn:
             lv_row = conn.execute(
                 "SELECT value FROM public.user_state WHERE user_id = %s::uuid AND key = 'last_visit_at'",
                 (user_id,),
             ).fetchone()
             last_visit_dt = parse_dt_utc(lv_row["value"]) if (lv_row and lv_row["value"]) else None
-            return self._query_updates_in_conn(
+            return self._query_updates_with_total_in_conn(
                 conn,
                 user_id=user_id,
                 section=section,
@@ -1827,6 +1964,52 @@ class Database:
                 offset=offset,
             )
 
+    def list_updates(
+        self,
+        section: str | None = None,
+        status: str | None = None,
+        kind: str | None = None,
+        subject: list[str] | str | None = None,
+        tag: str | None = None,
+        event_date: str | None = None,
+        search: str | None = None,
+        min_urgency: int | None = None,
+        has_attachment: bool | None = None,
+        sender: str | None = None,
+        group_id: str | None = None,
+        include_past: bool = False,
+        include_demo: bool | None = None,
+        tz_name: str = "Asia/Kolkata",
+        now_utc: datetime | None = None,
+        info_archive_days: int = 7,
+        *,
+        user_id: str,
+        limit: int = 200,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        items, _total = self.list_updates_paginated(
+            section=section,
+            status=status,
+            kind=kind,
+            subject=subject,
+            tag=tag,
+            event_date=event_date,
+            search=search,
+            min_urgency=min_urgency,
+            has_attachment=has_attachment,
+            sender=sender,
+            group_id=group_id,
+            include_past=include_past,
+            include_demo=include_demo,
+            tz_name=tz_name,
+            now_utc=now_utc,
+            info_archive_days=info_archive_days,
+            user_id=user_id,
+            limit=limit,
+            offset=offset,
+        )
+        return items
+
     def _query_counts_in_conn(
         self,
         conn: psycopg.Connection[dict[str, Any]],
@@ -1843,25 +2026,21 @@ class Database:
         now_dt = parse_dt_utc(now_utc) if now_utc else datetime.now(timezone.utc)
         target_sec = section if section and section != "all" else None
 
-        extra_clauses = [
-            "AND (NOT u.is_demo OR NOT EXISTS ("
-            "SELECT 1 FROM public.updates r WHERE r.user_id = %(user_id)s::uuid AND NOT r.is_demo AND r.dismissed_at IS NULL))"
-        ]
-        params: dict[str, Any] = {
-            "user_id": user_id,
-            "tz_name": tz_name,
-            "now_utc": now_dt,
-            "info_archive_days": info_archive_days,
-            "target_sec": target_sec,
-            "last_visit_dt": last_visit_dt,
-        }
-        if group_id is not None:
-            extra_clauses.append("AND u.group_id = %(group_id)s::uuid")
-            params["group_id"] = group_id
+        params = _build_lifecycle_filter_params(
+            user_id=user_id,
+            tz_name=tz_name,
+            now_dt=now_dt,
+            info_archive_days=info_archive_days,
+            group_id=group_id,
+            include_demo=None,
+        )
+        params["target_sec"] = target_sec
+        params["last_visit_dt"] = last_visit_dt
 
-        cte = _lifecycle_cte_sql(" ".join(extra_clauses))
-        sql = f"""
-        {cte},
+        sql = (
+            _LIFECYCLE_CTE_SQL
+            + """
+        ,
         scoped AS (
             SELECT
                 f.*,
@@ -1913,10 +2092,11 @@ class Database:
             ) AS senders,
             COALESCE(
                 (SELECT jsonb_object_agg(d_str, jsonb_build_object('count', cnt, 'has_urgent', has_urg)) FROM date_agg),
-                '{{}}'::jsonb
+                '{}'::jsonb
             ) AS date_meta
         FROM scoped
         """
+        )
         row = conn.execute(sql, params).fetchone()
         assert row is not None
         date_meta = dict(row["date_meta"] or {})
@@ -2213,7 +2393,7 @@ class Database:
                 info_archive_days=info_days,
                 last_visit_dt=last_visit_dt,
             )
-            items = self._query_updates_in_conn(
+            items, total = self._query_updates_with_total_in_conn(
                 conn,
                 user_id=user_id,
                 section=section,
@@ -2251,7 +2431,7 @@ class Database:
             return {
                 "ok": True,
                 "items": items,
-                "total": len(items),
+                "total": total,
                 "counts": counts,
                 "status": status_payload,
             }
@@ -2573,6 +2753,95 @@ class Database:
             )
 
     # ------------------------------------------------------------------
+    # Distributed Rate Limits & Worker Maintenance Purge
+    # ------------------------------------------------------------------
+
+    def check_rate_limit(
+        self,
+        bucket_key: str,
+        *,
+        limit: int,
+        window_seconds: int,
+        now_utc: datetime | None = None,
+    ) -> tuple[bool, int]:
+        """Atomically increment a shared Postgres fixed-window bucket; return (allowed, retry_after_s)."""
+        effective_limit = max(1, int(limit))
+        effective_window = max(1, int(window_seconds))
+        now_dt = parse_dt_utc(now_utc) if now_utc else datetime.now(timezone.utc)
+        expires_dt = now_dt + timedelta(seconds=effective_window)
+
+        pool = self._require_pool()
+        with pool.connection() as conn:
+            with conn.transaction():
+                row = conn.execute(
+                    """
+                    INSERT INTO public.rate_limits (bucket_key, hits, window_started_at, expires_at)
+                    VALUES (%(bucket_key)s, 1, %(now_utc)s::timestamptz, %(expires_at)s::timestamptz)
+                    ON CONFLICT (bucket_key) DO UPDATE SET
+                        hits = CASE
+                            WHEN public.rate_limits.expires_at <= %(now_utc)s::timestamptz THEN 1
+                            ELSE public.rate_limits.hits + 1
+                        END,
+                        window_started_at = CASE
+                            WHEN public.rate_limits.expires_at <= %(now_utc)s::timestamptz THEN %(now_utc)s::timestamptz
+                            ELSE public.rate_limits.window_started_at
+                        END,
+                        expires_at = CASE
+                            WHEN public.rate_limits.expires_at <= %(now_utc)s::timestamptz THEN %(expires_at)s::timestamptz
+                            ELSE public.rate_limits.expires_at
+                        END
+                    RETURNING
+                        hits,
+                        GREATEST(1, CEIL(EXTRACT(EPOCH FROM (expires_at - %(now_utc)s::timestamptz)))::int) AS retry_after
+                    """,
+                    {
+                        "bucket_key": bucket_key,
+                        "now_utc": now_dt,
+                        "expires_at": expires_dt,
+                    },
+                ).fetchone()
+                hits = int(row["hits"]) if row else 1
+                retry_after = int(row["retry_after"]) if row else effective_window
+                return hits <= effective_limit, max(1, retry_after)
+
+    def purge_expired_rows(
+        self,
+        *,
+        sync_job_retention_days: int = 30,
+        now_utc: datetime | None = None,
+    ) -> dict[str, int]:
+        """Delete expired login flows, rate limits, leases, and aged terminal sync jobs."""
+        now_dt = parse_dt_utc(now_utc) if now_utc else datetime.now(timezone.utc)
+        days = max(1, int(sync_job_retention_days))
+        with self.worker_transaction() as conn:
+            flows_cur = conn.execute(
+                "DELETE FROM public.telegram_login_flows WHERE expires_at < %s::timestamptz",
+                (now_dt,),
+            )
+            rl_cur = conn.execute(
+                "DELETE FROM public.rate_limits WHERE expires_at < %s::timestamptz",
+                (now_dt,),
+            )
+            jobs_cur = conn.execute(
+                """
+                DELETE FROM public.sync_jobs
+                WHERE status IN ('succeeded', 'failed', 'quota_reached', 'needs_reauth')
+                  AND COALESCE(finished_at, created_at) < (%s::timestamptz - make_interval(days => %s))
+                """,
+                (now_dt, days),
+            )
+            leases_cur = conn.execute(
+                "DELETE FROM public.sync_leases WHERE expires_at <= %s::timestamptz",
+                (now_dt,),
+            )
+            return {
+                "telegram_login_flows": int(flows_cur.rowcount or 0),
+                "rate_limits": int(rl_cur.rowcount or 0),
+                "sync_jobs": int(jobs_cur.rowcount or 0),
+                "sync_leases": int(leases_cur.rowcount or 0),
+            }
+
+    # ------------------------------------------------------------------
     # Row Normalization
     # ------------------------------------------------------------------
 
@@ -2610,6 +2879,6 @@ class Database:
         d["is_personal"] = bool(d.get("is_personal", False))
         d["edited_by_user"] = bool(d.get("edited_by_user", False))
         d["event_date"] = d.get("due_date")
-        for internal_col in ("today_tz", "msg_local_date", "is_passed", "hours_until", "base_urg"):
+        for internal_col in ("today_tz", "msg_local_date", "is_passed", "hours_until", "base_urg", "_total_count"):
             d.pop(internal_col, None)
         return d

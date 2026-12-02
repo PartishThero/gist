@@ -653,7 +653,7 @@ export default function App() {
       const res = await apiFetch('/api/sync', { method: 'POST' })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        showToast(data.detail || 'Sync failed')
+        showToast(data.message || data.detail || 'Sync failed')
         await fetchData()
         return
       }

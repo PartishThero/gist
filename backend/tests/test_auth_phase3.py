@@ -258,7 +258,12 @@ def test_jwks_jwt_verification_caching_rotation_and_constant_errors(clean_pg: di
         for hdrs in bad_cases:
             r = client.get("/api/status", headers=hdrs)
             assert r.status_code == 401
-            assert r.json() == {"detail": CONSTANT_AUTH_ERROR}
+            body = r.json()
+            assert body["error"] == "unauthorized"
+            assert body["message"] == CONSTANT_AUTH_ERROR
+            assert body["detail"] == CONSTANT_AUTH_ERROR
+            assert isinstance(body["request_id"], str) and body["request_id"]
+            assert r.headers.get("x-request-id") == body["request_id"]
             assert r.headers.get("www-authenticate") == "Bearer"
 
 

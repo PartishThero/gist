@@ -61,7 +61,7 @@ export function SettingsDrawer({
       const res = await apiFetch('/api/me', { method: 'DELETE' })
       if (!res.ok) {
         const body = await res.json().catch(() => ({}))
-        throw new Error(body.detail || 'Could not delete account')
+        throw new Error(body.message || body.detail || 'Could not delete account')
       }
       setConfirmDelete(false)
       onClose()
