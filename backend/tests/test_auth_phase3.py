@@ -242,6 +242,8 @@ def test_jwks_jwt_verification_caching_rotation_and_constant_errors(clean_pg: di
         # 3. Every invalid/rejected token variant produces identical 401 body + WWW-Authenticate
         other_priv, _ = _ec_keypair_and_jwk("kid-1")
         alg_none_tok = jwt.encode(_base_claims(uid), key=None, algorithm=None)  # type: ignore[arg-type]
+        claims_missing_sub = _base_claims(uid)
+        claims_missing_sub.pop("sub", None)
         bad_cases = [
             {},  # missing header
             {"Authorization": "Basic abc"},  # wrong scheme
@@ -252,6 +254,7 @@ def test_jwks_jwt_verification_caching_rotation_and_constant_errors(clean_pg: di
             {"Authorization": f"Bearer {_sign_es256(priv1, 'kid-1', _base_claims(uid, role='anon'))}"},
             {"Authorization": f"Bearer {_sign_es256(priv1, 'kid-1', _base_claims(uid, role='service_role'))}"},
             {"Authorization": f"Bearer {_sign_es256(priv1, 'kid-1', _base_claims(uid, is_anonymous=True))}"},
+            {"Authorization": f"Bearer {_sign_es256(priv1, 'kid-1', claims_missing_sub)}"},
             {"Authorization": f"Bearer {_sign_es256(priv1, 'kid-1', _base_claims('not-a-uuid'))}"},
             {"Authorization": f"Bearer {alg_none_tok}"},
         ]

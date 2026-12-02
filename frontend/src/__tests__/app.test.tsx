@@ -853,4 +853,70 @@ describe('Supabase AuthScreen, apiFetch refresh/no-loop & SettingsDrawer control
     fireEvent(window, new Event('focus'))
     expect(await screen.findByText(/Daily Gemini quota reached/i)).toBeInTheDocument()
   })
+
+  it('deduplicates refresh across three parallel 401 calls and completes password recovery', async () => {
+    const expiredMessages: string[] = []
+    setOnSessionExpired((msg) => expiredMessages.push(msg))
+
+    // Three concurrent parallel calls follow stale login -> only ONE refreshSession(), zero signOut loop
+    const mParallel = createMockSupabaseClient('stale-parallel')
+    mParallel.mocks.refreshSession.mockImplementationOnce(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () => resolve({ data: { session: { access_token: 'fresh-parallel' } }, error: null }),
+            15
+          )
+        )
+    )
+    setSupabaseClientForTest(mParallel.client)
+
+    const parallelFetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const auth = new Headers(init?.headers).get('Authorization')
+      if (auth === 'Bearer stale-parallel') {
+        return new Response(JSON.stringify({ detail: 'expired' }), { status: 401 })
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', parallelFetch)
+
+    const results = await Promise.all([
+      apiFetch('/api/bootstrap'),
+      apiFetch('/api/updates'),
+      apiFetch('/api/counts'),
+    ])
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200])
+    expect(mParallel.mocks.refreshSession).toHaveBeenCalledTimes(1)
+    expect(mParallel.mocks.signOut).not.toHaveBeenCalled()
+    expect(expiredMessages).toEqual([])
+
+    // Recovery mode: rejects whitespace-only password, then submits new valid password
+    const mReset = createMockSupabaseClient('recovery-session')
+    setSupabaseClientForTest(mReset.client)
+    const onDone = vi.fn()
+    const onAuth = vi.fn()
+    render(
+      <AuthScreen
+        initialMode="reset"
+        onPasswordResetComplete={onDone}
+        onAuthenticated={onAuth}
+      />
+    )
+
+    fireEvent.change(screen.getByLabelText(/^New password$/i), { target: { value: '        ' } })
+    fireEvent.change(screen.getByLabelText(/^Confirm password$/i), { target: { value: '        ' } })
+    fireEvent.click(screen.getByRole('button', { name: /Update password/i }))
+    expect(await screen.findByText(/at least 8 non-space characters/i)).toBeInTheDocument()
+    expect(mReset.mocks.updateUser).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText(/^New password$/i), { target: { value: 'NewStrongPass123' } })
+    fireEvent.change(screen.getByLabelText(/^Confirm password$/i), { target: { value: 'NewStrongPass123' } })
+    fireEvent.click(screen.getByRole('button', { name: /Update password/i }))
+
+    await waitFor(() => {
+      expect(mReset.mocks.updateUser).toHaveBeenCalledWith({ password: 'NewStrongPass123' })
+      expect(onDone).toHaveBeenCalledTimes(1)
+      expect(onAuth).toHaveBeenCalledTimes(1)
+    })
+  })
 })
