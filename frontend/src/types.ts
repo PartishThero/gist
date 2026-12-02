@@ -36,16 +36,19 @@ export interface SuggestedChange {
 }
 
 export interface AuthUser {
-  id: number
+  id: string
+  email?: string
   identifier: string
   display_name: string
-  is_admin: boolean
+  is_admin?: boolean
   timezone: string
   telegram_connected: boolean
+  telegram_status?: 'active' | 'needs_reauth' | 'disconnected'
   telegram_phone_hint: string
   telegram_display_name: string
   gemini_configured: boolean
   gemini_key_hint: string
+  gemini_key_status?: 'unset' | 'active' | 'invalid'
   has_recovery_key?: boolean
 }
 
@@ -80,13 +83,13 @@ export interface AuthMeResponse {
 }
 
 export interface MonitoredGroup {
-  id: number
-  user_id: number
+  id: string
+  user_id: string
   chat_id: string
   title: string
   last_msg_id: number
   enabled: boolean
-  last_synced_at: string
+  last_synced_at: string | null
   item_count: number
 }
 
@@ -100,8 +103,8 @@ export interface TelegramDialogItem {
 }
 
 export interface PulseUpdate {
-  id: number
-  group_id?: number | null
+  id: string
+  group_id?: string | null
   group_title?: string
   section: 'academic' | 'events' | 'lost_found'
   kind: UpdateKind
@@ -122,7 +125,8 @@ export interface PulseUpdate {
   is_new?: boolean
   sender_name: string
   sender_role: string
-  primary_msg_id: number
+  primary_msg_id: number | null
+  source?: 'telegram' | 'personal' | 'demo' | null
   source_msg_ids: number[]
   attachment_name: string
   original_excerpt: string
@@ -167,6 +171,15 @@ export interface SectionCounts {
   date_meta: Record<string, DateMetaEntry>
 }
 
+export interface SyncJobSummary {
+  id: string
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'quota_reached' | 'needs_reauth'
+  requested_at: string
+  started_at: string | null
+  finished_at: string | null
+  last_error: string
+}
+
 export interface StatusInfo {
   ok: boolean
   user?: AuthUser
@@ -174,10 +187,14 @@ export interface StatusInfo {
   timezone: string
   info_archive_days: number
   telegram_configured: boolean
+  telegram_status?: 'active' | 'needs_reauth' | 'disconnected'
+  telegram_last_error?: string
   telegram_phone_hint?: string
   telegram_display_name?: string
   gemini_configured: boolean
   gemini_key_hint?: string
+  gemini_key_status?: 'unset' | 'active' | 'invalid'
+  gemini_last_error?: string
   gemini_model: string
   gemini_daily_limit: number
   gemini_quota_pct: number
@@ -189,8 +206,17 @@ export interface StatusInfo {
   last_sync_at: string
   last_error: string
   last_sync_status: string
+  sync_job?: SyncJobSummary | null
   new_since_last_visit: number
   has_real_data: boolean
   requests_today: number
   messages_today: number
+}
+
+export interface BootstrapResponse {
+  ok: boolean
+  items: PulseUpdate[]
+  total: number
+  counts: SectionCounts
+  status: StatusInfo
 }

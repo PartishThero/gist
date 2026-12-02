@@ -1,4 +1,4 @@
-"""Password hashing, session token hashing, and Fernet secret encryption."""
+"""Fernet/MultiFernet secret encryption and masking helpers (no file-based key fallbacks)."""
 
 from __future__ import annotations
 
@@ -7,9 +7,8 @@ import hashlib
 import hmac
 import os
 import secrets
-from pathlib import Path
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 
 def hash_password(password: str) -> str:
@@ -56,25 +55,6 @@ def generate_session_token() -> str:
     return secrets.token_urlsafe(32)
 
 
-def generate_reset_token() -> str:
-    """Generate a high-entropy single-use password reset token."""
-    return secrets.token_urlsafe(18)
-
-
-_RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-
-
-def generate_recovery_key() -> str:
-    """Generate a 20-character (100-bit) formatted personal recovery key."""
-    chars = [secrets.choice(_RECOVERY_ALPHABET) for _ in range(20)]
-    return "-".join("".join(chars[i : i + 4]) for i in range(0, 20, 4))
-
-
-def normalize_recovery_key(value: str) -> str:
-    """Normalize user-entered recovery key by stripping whitespace/hyphens and uppercasing."""
-    return "".join(ch for ch in (value or "").upper() if ch.isalnum())
-
-
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -99,37 +79,46 @@ def _coerce_fernet_key(raw: str) -> bytes:
 
 
 class SecretBox:
-    """Symmetric authenticated encryption for user Telegram sessions and API keys."""
+    """Symmetric authenticated encryption using env-configured MultiFernet keys."""
 
-    def __init__(self, key_file_dir: Path, env_key: str = ""):
+    def __init__(self, env_key: str = "", old_env_key: str = "", *, require_key: bool = False):
         raw_key = (env_key or os.getenv("APP_ENCRYPTION_KEY", "")).strip()
-        if raw_key:
-            self._fernet = Fernet(_coerce_fernet_key(raw_key))
+        raw_old = (old_env_key or os.getenv("APP_ENCRYPTION_KEY_OLD", "")).strip()
+        if not raw_key:
+            if require_key:
+                raise RuntimeError("APP_ENCRYPTION_KEY is required.")
+            self._fernet: MultiFernet | None = None
             return
 
-        key_file_dir.mkdir(parents=True, exist_ok=True)
-        key_path = key_file_dir / ".secret.key"
-        if key_path.exists():
-            raw = key_path.read_text(encoding="utf-8").strip()
-            self._fernet = Fernet(_coerce_fernet_key(raw))
-        else:
-            generated = Fernet.generate_key().decode("ascii")
-            key_path.write_text(generated, encoding="utf-8")
-            try:
-                os.chmod(key_path, 0o600)
-            except OSError:
-                pass
-            self._fernet = Fernet(generated.encode("ascii"))
+        keys = [Fernet(_coerce_fernet_key(raw_key))]
+        if raw_old:
+            keys.append(Fernet(_coerce_fernet_key(raw_old)))
+        self._fernet = MultiFernet(keys)
+
+    @property
+    def is_configured(self) -> bool:
+        return self._fernet is not None
 
     def encrypt(self, plaintext: str) -> str:
         if not plaintext:
             return ""
+        if self._fernet is None:
+            raise RuntimeError("APP_ENCRYPTION_KEY is not configured.")
         return self._fernet.encrypt(plaintext.encode("utf-8")).decode("ascii")
 
     def decrypt(self, ciphertext: str) -> str:
         if not ciphertext:
             return ""
+        if self._fernet is None:
+            raise RuntimeError("APP_ENCRYPTION_KEY is not configured.")
         try:
             return self._fernet.decrypt(ciphertext.encode("ascii")).decode("utf-8")
         except InvalidToken:
             return ""
+
+    def rotate(self, ciphertext: str) -> str:
+        if not ciphertext:
+            return ""
+        if self._fernet is None:
+            raise RuntimeError("APP_ENCRYPTION_KEY is not configured.")
+        return self._fernet.rotate(ciphertext.encode("ascii")).decode("ascii")

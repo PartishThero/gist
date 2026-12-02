@@ -43,16 +43,16 @@ interface UpdateRowProps {
   isDragging?: boolean
   draggableEnabled?: boolean
   forceEditTrigger?: number
-  onStatusChange: (id: number, nextStatus: UpdateStatus) => void
-  onAcknowledge: (id: number) => void
-  onKeepPinned: (id: number) => void
+  onStatusChange: (id: string, nextStatus: UpdateStatus) => void
+  onAcknowledge: (id: string) => void
+  onKeepPinned: (id: string) => void
   onDismiss: (item: PulseUpdate) => void
-  onEditSave: (id: number, fields: EditFieldsPayload) => Promise<void>
-  onAcceptSuggestion: (id: number) => void
-  onIgnoreSuggestion: (id: number) => void
-  onDragStartItem?: (id: number) => void
-  onDropOnItem?: (targetId: number) => void
-  onMoveStep?: (id: number, direction: 'up' | 'down') => void
+  onEditSave: (id: string, fields: EditFieldsPayload) => Promise<void>
+  onAcceptSuggestion: (id: string) => void
+  onIgnoreSuggestion: (id: string) => void
+  onDragStartItem?: (id: string) => void
+  onDropOnItem?: (targetId: string) => void
+  onMoveStep?: (id: string, direction: 'up' | 'down') => void
 }
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.23, 1, 0.32, 1]
@@ -587,7 +587,7 @@ export function UpdateRow({
                     Dismiss
                   </button>
 
-                  {item.primary_msg_id > 0 && (
+                  {item.primary_msg_id != null && item.primary_msg_id > 0 && (
                     <span className="font-mono text-[12px] text-[#475569] px-1">
                       #{item.primary_msg_id}
                     </span>

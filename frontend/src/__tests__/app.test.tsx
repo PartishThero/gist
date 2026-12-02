@@ -11,7 +11,7 @@ import { parseUrlState, serializeUrlState } from '../utils/urlState'
 
 function makeSampleUpdate(overrides: Partial<PulseUpdate> = {}): PulseUpdate {
   return {
-    id: 1,
+    id: '00000000-0000-0000-0000-000000000001',
     section: 'academic',
     kind: 'deadline',
     subject: 'Jury',
@@ -51,11 +51,11 @@ function makeSampleUpdate(overrides: Partial<PulseUpdate> = {}): PulseUpdate {
 describe('groupUpdatesByLifecycle', () => {
   it('groups strictly by backend lifecycle order and omits empty groups', () => {
     const items = [
-      makeSampleUpdate({ id: 1, lifecycle: 'undated', title: 'Undated note' }),
-      makeSampleUpdate({ id: 2, lifecycle: 'overdue', title: 'Overdue lab' }),
-      makeSampleUpdate({ id: 3, lifecycle: 'today', title: 'Today form' }),
-      makeSampleUpdate({ id: 4, lifecycle: 'later', title: 'Later exam' }),
-      makeSampleUpdate({ id: 5, lifecycle: 'past', title: 'Past event' }),
+      makeSampleUpdate({ id: 'u1', lifecycle: 'undated', title: 'Undated note' }),
+      makeSampleUpdate({ id: 'u2', lifecycle: 'overdue', title: 'Overdue lab' }),
+      makeSampleUpdate({ id: 'u3', lifecycle: 'today', title: 'Today form' }),
+      makeSampleUpdate({ id: 'u4', lifecycle: 'later', title: 'Later exam' }),
+      makeSampleUpdate({ id: 'u5', lifecycle: 'past', title: 'Past event' }),
     ]
 
     const focused = groupUpdatesByLifecycle(items, { focusedOnly: true })
@@ -134,7 +134,66 @@ describe('URL state sync', () => {
 
 describe('Undo after dismiss in App', () => {
   it('dismisses a row optimistically and restores it when Undo is clicked', async () => {
-    let items = [makeSampleUpdate({ id: 77, title: 'Lab Record Cutoff', lifecycle: 'today' })]
+    const updateId = '00000000-0000-0000-0000-000000000077'
+    const userId = '00000000-0000-0000-0000-000000000001'
+    const groupId = '00000000-0000-0000-0000-000000000010'
+    let items = [makeSampleUpdate({ id: updateId, title: 'Lab Record Cutoff', lifecycle: 'today' })]
+    let bootstrapCalls = 0
+    let legacyListCalls = 0
+
+    const makeCounts = () => ({
+      academic: items.length,
+      events: 0,
+      lost_found: 0,
+      all: items.length,
+      done: 0,
+      past: 0,
+      urgent: items.length,
+      overdue: 0,
+      old_overdue_count: 0,
+      due_today: items.length,
+      undated: 0,
+      new_since_last_visit: 0,
+      subjects: ['Jury'],
+      senders: ['Ananya'],
+      event_dates: ['2026-12-01'],
+      date_meta: { '2026-12-01': { count: 1, has_urgent: true } },
+    })
+
+    const makeStatus = () => ({
+      ok: true,
+      group_title: 'FOD Batch 2026',
+      timezone: 'Asia/Kolkata',
+      info_archive_days: 7,
+      telegram_configured: true,
+      gemini_configured: true,
+      gemini_model: 'gemini-2.5-flash',
+      gemini_daily_limit: 250,
+      gemini_quota_pct: 4,
+      batch_interval_minutes: 12,
+      batch_max_messages: 30,
+      monitored_groups: [
+        {
+          id: groupId,
+          user_id: userId,
+          chat_id: '-1001',
+          title: 'FOD Batch 2026',
+          last_msg_id: 10,
+          enabled: true,
+          last_synced_at: '',
+          item_count: 1,
+        },
+      ],
+      monitored_groups_count: 1,
+      last_synced_at: '2026-12-01T11:00:00Z',
+      last_sync_at: '2026-12-01T11:00:00Z',
+      last_error: '',
+      last_sync_status: 'Synced',
+      new_since_last_visit: 0,
+      has_real_data: true,
+      requests_today: 10,
+      messages_today: 40,
+    })
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -145,7 +204,7 @@ describe('Undo after dismiss in App', () => {
           JSON.stringify({
             authenticated: true,
             user: {
-              id: 1,
+              id: userId,
               identifier: 'pri',
               display_name: 'Pri',
               is_admin: true,
@@ -160,68 +219,29 @@ describe('Undo after dismiss in App', () => {
           { status: 200 }
         )
       }
-      if (url.startsWith('/api/updates/77') && method === 'DELETE') {
+      if (url.startsWith(`/api/updates/${updateId}`) && method === 'DELETE') {
         items = []
-        return new Response(JSON.stringify({ ok: true, dismissed_id: 77 }), { status: 200 })
+        return new Response(JSON.stringify({ ok: true, dismissed_id: updateId }), { status: 200 })
       }
-      if (url === '/api/updates/77/restore' && method === 'POST') {
-        items = [makeSampleUpdate({ id: 77, title: 'Lab Record Cutoff', lifecycle: 'today' })]
+      if (url === `/api/updates/${updateId}/restore` && method === 'POST') {
+        items = [makeSampleUpdate({ id: updateId, title: 'Lab Record Cutoff', lifecycle: 'today' })]
         return new Response(JSON.stringify({ item: items[0] }), { status: 200 })
       }
-      if (url.startsWith('/api/updates')) {
-        return new Response(JSON.stringify({ items, total: items.length }), { status: 200 })
-      }
-      if (url.startsWith('/api/counts')) {
-        return new Response(
-          JSON.stringify({
-            academic: items.length,
-            events: 0,
-            lost_found: 0,
-            all: items.length,
-            done: 0,
-            past: 0,
-            urgent: items.length,
-            overdue: 0,
-            due_today: items.length,
-            undated: 0,
-            new_since_last_visit: 0,
-            subjects: ['Jury'],
-            senders: ['Ananya'],
-            event_dates: ['2026-12-01'],
-            date_meta: { '2026-12-01': { count: 1, has_urgent: true } },
-          }),
-          { status: 200 }
-        )
-      }
-      if (url === '/api/status') {
+      if (url.startsWith('/api/bootstrap')) {
+        bootstrapCalls += 1
         return new Response(
           JSON.stringify({
             ok: true,
-            group_title: 'FOD Batch 2026',
-            timezone: 'Asia/Kolkata',
-            info_archive_days: 7,
-            telegram_configured: true,
-            gemini_configured: true,
-            gemini_model: 'gemini-2.5-flash',
-            gemini_daily_limit: 250,
-            gemini_quota_pct: 4,
-            batch_interval_minutes: 12,
-            batch_max_messages: 30,
-            monitored_groups: [
-              { id: 1, user_id: 1, chat_id: '-1001', title: 'FOD Batch 2026', last_msg_id: 10, enabled: true, last_synced_at: '', item_count: 1 },
-            ],
-            monitored_groups_count: 1,
-            last_synced_at: '2026-12-01T11:00:00Z',
-            last_sync_at: '2026-12-01T11:00:00Z',
-            last_error: '',
-            last_sync_status: 'Synced',
-            new_since_last_visit: 0,
-            has_real_data: true,
-            requests_today: 10,
-            messages_today: 40,
+            items,
+            total: items.length,
+            counts: makeCounts(),
+            status: makeStatus(),
           }),
           { status: 200 }
         )
+      }
+      if (url.startsWith('/api/updates') || url.startsWith('/api/counts') || url === '/api/status') {
+        legacyListCalls += 1
       }
       return new Response(JSON.stringify({ ok: true }), { status: 200 })
     })
@@ -231,6 +251,8 @@ describe('Undo after dismiss in App', () => {
     render(<App />)
 
     const rowTitle = await screen.findByText('Lab Record Cutoff')
+    expect(bootstrapCalls).toBeGreaterThanOrEqual(1)
+    expect(legacyListCalls).toBe(0)
     fireEvent.click(rowTitle)
 
     const dismissBtn = await screen.findByRole('button', { name: /Dismiss/i })
@@ -254,7 +276,7 @@ describe('Undo after dismiss in App', () => {
 describe('UpdateRow Round 2 rules', () => {
   it('shows subject chip in body font on Done rows, compact Got it on info, Archive? prompt, and Urgent only when is_urgent', () => {
     const doneRow = makeSampleUpdate({
-      id: 88,
+      id: 'u88',
       status: 'done',
       lifecycle: 'past',
       subject: 'Jury',
@@ -280,7 +302,7 @@ describe('UpdateRow Round 2 rules', () => {
     expect(screen.queryByText('Urgent')).not.toBeInTheDocument()
 
     const infoPinnedOld = makeSampleUpdate({
-      id: 89,
+      id: 'u89',
       kind: 'info',
       status: 'pinned',
       lifecycle: 'undated',
@@ -312,7 +334,7 @@ describe('UpdateRow Round 2 rules', () => {
 describe('Part B row & quote rules', () => {
   it('suppresses Urgent badge in Overdue/Today, shows checked Undo checkbox on Done info, and truncates quotes cleanly', () => {
     const todayUrgent = makeSampleUpdate({
-      id: 91,
+      id: 'u91',
       lifecycle: 'today',
       is_urgent: true,
       due_date: '2026-12-01',
@@ -346,7 +368,7 @@ describe('Part B row & quote rules', () => {
 
     // Done info item shows checked checkbox with tooltip "Undo" (not an "Undo" text button)
     const doneInfo = makeSampleUpdate({
-      id: 92,
+      id: 'u92',
       kind: 'info',
       status: 'done',
       lifecycle: 'past',
@@ -426,7 +448,7 @@ describe('Multi-user auth gate & multi-group UI', () => {
   })
 
   it('shows source group badge on UpdateRow when multiple groups enabled and syncs groupId URL param', () => {
-    const item = makeSampleUpdate({ id: 501, group_id: 2, group_title: 'Robotics Club' })
+    const item = makeSampleUpdate({ id: 'u501', group_id: 'group-2', group_title: 'Robotics Club' })
     render(
       <UpdateRow
         item={item}
@@ -453,12 +475,12 @@ describe('Multi-user auth gate & multi-group UI', () => {
         hasAttachment: false,
         sender: '',
         selectedDate: null,
-        groupId: 2,
+        groupId: 'group-2',
         scope: 'focused',
       },
     })
-    expect(qs).toContain('group=2')
-    expect(parseUrlState(qs).filters.groupId).toBe(2)
+    expect(qs).toContain('group=group-2')
+    expect(parseUrlState(qs).filters.groupId).toBe('group-2')
   })
 })
 
@@ -524,7 +546,7 @@ describe('Forgot password & admin password management UI', () => {
     const baseStatus: StatusInfo = {
       ok: true,
       user: {
-        id: 1,
+        id: 'user-1',
         identifier: 'admin@campus.edu',
         display_name: 'Admin',
         is_admin: true,
@@ -640,7 +662,7 @@ describe('Forgot password & admin password management UI', () => {
         open
         statusInfo={{
           ...baseStatus,
-          user: { ...baseStatus.user!, id: 2, identifier: 'bob@campus.edu', is_admin: false },
+          user: { ...baseStatus.user!, id: 'user-2', identifier: 'bob@campus.edu', is_admin: false },
         }}
         showAnalogClock
         onToggleAnalogClock={() => {}}

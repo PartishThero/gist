@@ -33,6 +33,7 @@ import { TodaySummaryCard } from './components/TodaySummaryCard'
 import { UpdateRow, type EditFieldsPayload } from './components/UpdateRow'
 import type {
   AuthMeResponse,
+  BootstrapResponse,
   LifecycleBucket,
   PulseUpdate,
   SectionCounts,
@@ -168,7 +169,7 @@ export default function App() {
   const [expandedCaps, setExpandedCaps] = useState<Partial<Record<LifecycleBucket, boolean>>>({})
 
   const [focusedIndex, setFocusedIndex] = useState<number>(-1)
-  const [draggingId, setDraggingId] = useState<number | null>(null)
+  const [draggingId, setDraggingId] = useState<string | null>(null)
   const [editTrigger, setEditTrigger] = useState(0)
 
   const initialMountAnimDoneRef = useRef(false)
@@ -223,25 +224,18 @@ export default function App() {
       if (filters.groupId) params.set('group_id', String(filters.groupId))
       params.set('include_past', 'true')
 
-      const countsParams = new URLSearchParams({ section })
-      if (filters.groupId) countsParams.set('group_id', String(filters.groupId))
-
-      const [uRes, cRes, sRes] = await Promise.all([
-        fetch(`/api/updates?${params.toString()}`),
-        fetch(`/api/counts?${countsParams.toString()}`),
-        fetch('/api/status'),
-      ])
-      if (uRes.status === 401 || cRes.status === 401 || sRes.status === 401) {
+      const res = await fetch(`/api/bootstrap?${params.toString()}`)
+      if (res.status === 401) {
         setAuthInfo((prev) => ({ ...prev, authenticated: false, user: undefined }))
         return
       }
-      if (!uRes.ok || !cRes.ok || !sRes.ok) {
+      if (!res.ok) {
         throw new Error('Could not reach Gist backend')
       }
-      const [uData, cData, sData] = await Promise.all([uRes.json(), cRes.json(), sRes.json()])
-      setUpdates(uData.items || [])
-      setCounts(cData)
-      setStatusInfo(sData)
+      const data: BootstrapResponse = await res.json()
+      setUpdates(data.items || [])
+      if (data.counts) setCounts(data.counts)
+      if (data.status) setStatusInfo(data.status)
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : 'Failed to load updates')
     } finally {
@@ -349,7 +343,7 @@ export default function App() {
   }, [grouped, collapsePrefs, expandedCaps])
 
   const handleStatusChange = useCallback(
-    async (id: number, nextStatus: UpdateStatus) => {
+    async (id: string, nextStatus: UpdateStatus) => {
       setUpdates((prev) =>
         prev.map((u) =>
           u.id === id
@@ -379,7 +373,7 @@ export default function App() {
   )
 
   const handleAcknowledge = useCallback(
-    async (id: number) => {
+    async (id: string) => {
       setUpdates((prev) =>
         prev.map((u) => (u.id === id ? { ...u, acknowledged_at: new Date().toISOString(), lifecycle: 'past' } : u))
       )
@@ -414,7 +408,7 @@ export default function App() {
     [fetchData, showToast]
   )
 
-  async function handleEditSave(id: number, fields: EditFieldsPayload) {
+  async function handleEditSave(id: string, fields: EditFieldsPayload) {
     const res = await fetch(`/api/updates/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -428,7 +422,7 @@ export default function App() {
     await fetchData()
   }
 
-  async function handleAcceptSuggestion(id: number) {
+  async function handleAcceptSuggestion(id: string) {
     const res = await fetch(`/api/updates/${id}/accept-suggestion`, { method: 'POST' })
     if (res.ok) {
       showToast('Accepted update')
@@ -436,12 +430,12 @@ export default function App() {
     }
   }
 
-  async function handleIgnoreSuggestion(id: number) {
+  async function handleIgnoreSuggestion(id: string) {
     const res = await fetch(`/api/updates/${id}/ignore-suggestion`, { method: 'POST' })
     if (res.ok) fetchData()
   }
 
-  async function handleKeepPinned(id: number) {
+  async function handleKeepPinned(id: string) {
     const res = await fetch(`/api/updates/${id}/keep-pinned`, { method: 'POST' })
     if (res.ok) {
       showToast('Kept pinned for another 30 days')
@@ -472,7 +466,7 @@ export default function App() {
     await fetchData()
   }
 
-  async function handleReorderBucket(bucketItems: PulseUpdate[], fromId: number, toId: number) {
+  async function handleReorderBucket(bucketItems: PulseUpdate[], fromId: string, toId: string) {
     if (fromId === toId) return
     const fromIdx = bucketItems.findIndex((i) => i.id === fromId)
     const toIdx = bucketItems.findIndex((i) => i.id === toId)

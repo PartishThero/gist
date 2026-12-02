@@ -15,15 +15,13 @@ async def main() -> None:
         print("Error: Set TELEGRAM_API_ID and TELEGRAM_API_HASH in .env first (from https://my.telegram.org).")
         return
 
-    settings.session_file_path.parent.mkdir(parents=True, exist_ok=True)
-    client = TelegramClient(str(settings.session_file_path), settings.telegram_api_id, settings.telegram_api_hash)
+    client = TelegramClient(StringSession(), settings.telegram_api_id, settings.telegram_api_hash)
     await client.start()
 
     me = await client.get_me()
     print(f"\nLogged in as: {me.first_name} (@{me.username})")
     string_session = StringSession.save(client.session)
-    print("\nLocal session file saved at:", settings.session_file_path)
-    print("\nFor ₹0 cloud deployment (Render / GitHub Actions), copy this TELEGRAM_SESSION_STRING into your secrets:")
+    print("\nFor deployment, copy this TELEGRAM_SESSION_STRING into your secrets:")
     print(string_session)
 
     print("\nYour recent groups/channels:")

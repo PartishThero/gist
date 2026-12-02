@@ -1,4 +1,4 @@
-"""Configuration loader for Gist backend."""
+"""Configuration loader for Gist backend and worker."""
 
 from __future__ import annotations
 
@@ -28,6 +28,10 @@ def _parse_vip_senders(raw: str) -> dict[str, str]:
     return mapping
 
 
+def _parse_csv(raw: str) -> list[str]:
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
 def _safe_timezone(raw: str) -> str:
     tz_name = (raw or "Asia/Kolkata").strip()
     try:
@@ -39,6 +43,20 @@ def _safe_timezone(raw: str) -> str:
 
 @dataclass
 class Settings:
+    database_url_backend: str = ""
+    database_url_worker: str = ""
+    supabase_url: str = ""
+    supabase_service_role_key: str = ""
+    supabase_jwt_secret: str = ""
+    allowed_origins: list[str] = field(default_factory=list)
+    app_env: str = "development"
+    app_encryption_key: str = ""
+    app_encryption_key_old: str = ""
+    github_dispatch_token: str = ""
+    github_repo: str = ""
+    db_pool_min: int = 1
+    db_pool_max: int = 10
+
     telegram_api_id: int | None = None
     telegram_api_hash: str = ""
     telegram_session_string: str = ""
@@ -49,16 +67,15 @@ class Settings:
     batch_interval_minutes: int = 12
     batch_max_messages: int = 30
     backfill_limit: int = 80
-    enable_background_loop: bool = False
     timezone: str = "Asia/Kolkata"
     info_archive_days: int = 7
     gemini_daily_limit: int = 250
-    group_title: str = "Batch '26 · Main"
-    database_path: Path = PROJECT_ROOT / "data" / "campus_pulse.db"
-    session_file_path: Path = PROJECT_ROOT / "data" / "telegram_session"
-    secret_sync_token: str = ""
-    app_encryption_key: str = ""
+    group_title: str = "Workspace"
     vip_senders: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.strip().lower() == "production"
 
     @property
     def telegram_configured(self) -> bool:
@@ -70,40 +87,51 @@ class Settings:
 
 
 def get_settings() -> Settings:
-    """Build runtime settings from environment variables."""
+    """Build runtime settings from environment variables without DB or network side effects."""
     api_id_raw = os.getenv("TELEGRAM_API_ID", "").strip()
     api_id = int(api_id_raw) if api_id_raw.isdigit() else None
 
-    db_raw = os.getenv("DATABASE_PATH", "").strip()
-    if db_raw:
-        db_path = Path(db_raw)
-        if not db_path.is_absolute():
-            db_path = (PROJECT_ROOT / db_path).resolve()
-    elif os.getenv("VERCEL"):
-        db_path = Path("/tmp/gist.db")
-    else:
-        db_path = PROJECT_ROOT / "data" / "campus_pulse.db"
+    is_prod_env = (
+        os.getenv("APP_ENV", "").strip().lower() == "production"
+        or os.getenv("VERCEL_ENV", "").strip().lower() == "production"
+        or bool(os.getenv("VERCEL"))
+    )
+    app_env = "production" if is_prod_env else (os.getenv("APP_ENV", "development").strip() or "development")
 
-    is_vercel = bool(os.getenv("VERCEL"))
+    backend_dsn = (os.getenv("DATABASE_URL_BACKEND", "") or os.getenv("DATABASE_URL", "")).strip()
+    worker_dsn = (os.getenv("DATABASE_URL_WORKER", "") or os.getenv("DATABASE_URL", "")).strip()
+    service_key = (
+        os.getenv("SUPABASE_SERVICE_ROLE_KEY", "") or os.getenv("SUPABASE_SECRET_KEY", "")
+    ).strip()
+
     return Settings(
+        database_url_backend=backend_dsn,
+        database_url_worker=worker_dsn,
+        supabase_url=os.getenv("SUPABASE_URL", "").strip().rstrip("/"),
+        supabase_service_role_key=service_key,
+        supabase_jwt_secret=os.getenv("SUPABASE_JWT_SECRET", "").strip(),
+        allowed_origins=_parse_csv(os.getenv("ALLOWED_ORIGINS", "")),
+        app_env=app_env,
+        app_encryption_key=os.getenv("APP_ENCRYPTION_KEY", "").strip(),
+        app_encryption_key_old=os.getenv("APP_ENCRYPTION_KEY_OLD", "").strip(),
+        github_dispatch_token=os.getenv("GITHUB_DISPATCH_TOKEN", "").strip(),
+        github_repo=os.getenv("GITHUB_REPO", "").strip(),
+        db_pool_min=max(1, int(os.getenv("DB_POOL_MIN", "1"))),
+        db_pool_max=max(2, int(os.getenv("DB_POOL_MAX", "10"))),
         telegram_api_id=api_id,
         telegram_api_hash=os.getenv("TELEGRAM_API_HASH", "").strip(),
         telegram_session_string=os.getenv("TELEGRAM_SESSION_STRING", "").strip(),
         telegram_group_id=os.getenv("TELEGRAM_GROUP_ID", "").strip(),
         gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash",
-        gemini_fallback_model=os.getenv("GEMINI_FALLBACK_MODEL", "gemini-2.5-flash-lite").strip() or "gemini-2.5-flash-lite",
+        gemini_fallback_model=os.getenv("GEMINI_FALLBACK_MODEL", "gemini-2.5-flash-lite").strip()
+        or "gemini-2.5-flash-lite",
         batch_interval_minutes=max(1, int(os.getenv("BATCH_INTERVAL_MINUTES", "12"))),
         batch_max_messages=max(5, int(os.getenv("BATCH_MAX_MESSAGES", "30"))),
         backfill_limit=max(10, int(os.getenv("BACKFILL_LIMIT", "80"))),
-        enable_background_loop=False if is_vercel else (os.getenv("ENABLE_BACKGROUND_LOOP", "false").lower() == "true"),
         timezone=_safe_timezone(os.getenv("TIMEZONE", "Asia/Kolkata")),
         info_archive_days=max(1, int(os.getenv("INFO_ARCHIVE_DAYS", "7"))),
         gemini_daily_limit=max(10, int(os.getenv("GEMINI_DAILY_LIMIT", "250"))),
         group_title=os.getenv("GROUP_TITLE", "Workspace").strip() or "Workspace",
-        database_path=db_path,
-        session_file_path=Path("/tmp/telegram_session") if is_vercel else (PROJECT_ROOT / "data" / "telegram_session"),
-        secret_sync_token=os.getenv("SECRET_SYNC_TOKEN", "").strip(),
-        app_encryption_key=os.getenv("APP_ENCRYPTION_KEY", "").strip(),
         vip_senders=_parse_vip_senders(os.getenv("VIP_SENDERS", "")),
     )

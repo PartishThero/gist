@@ -10,7 +10,7 @@ export interface FilterState {
   hasAttachment: boolean
   sender: string
   selectedDate: string | null
-  groupId?: number | null
+  groupId?: string | null
   scope: 'focused' | 'all'
 }
 
@@ -225,7 +225,7 @@ export function FilterBar({
             aria-label="Filter by Telegram group"
             value={filters.groupId ? String(filters.groupId) : ''}
             onChange={(e) =>
-              onChange({ groupId: e.target.value ? Number(e.target.value) : null })
+              onChange({ groupId: e.target.value ? e.target.value : null })
             }
             className={`min-h-[40px] max-w-[200px] truncate rounded-xl border px-2.5 py-1.5 text-[12.5px] font-medium focus:outline-none focus:border-[#111827] ${
               filters.groupId

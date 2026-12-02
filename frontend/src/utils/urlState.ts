@@ -16,7 +16,7 @@ export function parseUrlState(searchStr: string): UrlAppState {
   const rawScope = params.get('scope') === 'all' ? 'all' : 'focused'
   const subjects = params.getAll('subject').filter(Boolean)
   const rawGroup = params.get('group')
-  const groupId = rawGroup && /^\d+$/.test(rawGroup) ? Number(rawGroup) : null
+  const groupId = rawGroup && rawGroup.trim() ? rawGroup.trim() : null
 
   return {
     section: VALID_SECTIONS.has(rawSection) ? rawSection : 'academic',
