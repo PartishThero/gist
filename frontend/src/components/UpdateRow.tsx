@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   ChevronDown,
-  Clock,
   ExternalLink,
   FileText,
   GripVertical,
@@ -12,17 +11,11 @@ import {
   Quote,
   Sparkles,
   Trash2,
-  User,
 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import type { PulseUpdate, UpdateKind, UpdateStatus } from '../types'
-import {
-  formatDueChip,
-  formatRelativeAge,
-  getSubjectDotColor,
-  truncateAtWordBoundary,
-} from '../utils/grouping'
+import { formatDueChip, formatRelativeAge, getSubjectDotColor } from '../utils/grouping'
 
 export interface EditFieldsPayload {
   title: string
@@ -60,6 +53,34 @@ interface UpdateRowProps {
 const EASE_OUT_EXPO: [number, number, number, number] = [0.23, 1, 0.32, 1]
 const ADD_NEW_SUBJECT = '__add_new__'
 
+const fieldCls =
+  'w-full h-[40px] rounded-xl border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-3 text-[13px] text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none transition focus:border-[var(--theme-accent)]'
+const selectCls = `${fieldCls} appearance-none pr-8`
+const labelCls = 'mb-1 block text-[12px] font-medium text-[var(--theme-ink-body)]'
+const ghostActionCls =
+  'inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink-body)] transition-colors duration-150 hover:bg-[var(--theme-surface-tint)] hover:text-[var(--theme-ink)] active:scale-[0.98] cursor-pointer'
+
+function SelectField({
+  label,
+  children,
+  ...props
+}: { label: string } & React.SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <div>
+      <label className={labelCls}>{label}</label>
+      <div className="relative">
+        <select {...props} className={selectCls}>
+          {children}
+        </select>
+        <ChevronDown
+          className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--theme-ink-muted)]"
+          aria-hidden="true"
+        />
+      </div>
+    </div>
+  )
+}
+
 export function UpdateRow({
   item,
   timezone,
@@ -84,7 +105,7 @@ export function UpdateRow({
   onMoveStep,
 }: UpdateRowProps) {
   const [expanded, setExpanded] = useState(false)
-  const [showFullQuote, setShowFullQuote] = useState(false)
+  const [showQuote, setShowQuote] = useState(false)
   const [editing, setEditing] = useState(false)
   const [savingEdit, setSavingEdit] = useState(false)
   const reduced = useReducedMotion()
@@ -126,7 +147,6 @@ export function UpdateRow({
   const showUrgentBadge = isUrgent && item.lifecycle !== 'overdue' && item.lifecycle !== 'today'
   const dueChip = formatDueChip(item, timezone)
   const latestHistory = item.history && item.history.length > 0 ? item.history[item.history.length - 1] : null
-  const quoteInfo = truncateAtWordBoundary(item.original_excerpt || '', 140)
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault()
@@ -158,6 +178,9 @@ export function UpdateRow({
       ? 'bg-[var(--theme-today-bg)] text-[var(--theme-today-ink)]'
       : 'bg-[var(--theme-surface-tint)] text-[var(--theme-ink-body)]'
 
+  const hasSubline = Boolean(item.subject) || (showGroupBadge && Boolean(item.group_title))
+  const hasTelegramLink = Boolean(item.telegram_link)
+
   return (
     <div
       data-update-id={item.id}
@@ -173,9 +196,7 @@ export function UpdateRow({
       onDragEnd={() => onDragEndItem?.()}
       className={`group row-card w-full min-w-0 rounded-2xl border ${
         isFocused ? 'ring-2 ring-[var(--theme-accent-ring)] ring-offset-2 ring-offset-[var(--theme-panel-solid)]' : ''
-      } ${isDropTarget ? 'row-drop-target' : ''} ${
-        isDragging ? 'opacity-65' : ''
-      } ${
+      } ${isDropTarget ? 'row-drop-target' : ''} ${isDragging ? 'opacity-65' : ''} ${
         useHatch
           ? 'hatch-surface border-[var(--theme-border-strong)]'
           : isPastOrDone
@@ -185,8 +206,8 @@ export function UpdateRow({
               : 'bg-[var(--theme-surface-elevated)] border-[var(--theme-border)]/75 hover:border-[var(--theme-border-strong)]'
       } ${isUrgent ? 'row-urgent-accent' : ''}`}
     >
-      {/* Collapsed Row: uniform 56-64px height, inset accent keeps checkboxes pixel-aligned */}
-      <div className="flex items-center gap-2 px-3 sm:px-4 py-2 min-h-[58px] min-w-0">
+      {/* Collapsed row: checkbox · (title / subline) · (due + chevron) */}
+      <div className="flex min-h-[60px] min-w-0 items-center gap-2 px-3 py-2 sm:px-4">
         {draggableEnabled && (
           <button
             type="button"
@@ -207,15 +228,14 @@ export function UpdateRow({
           </button>
         )}
 
-        {/* Zone 1: "Got it" (active info) or Animated SVG Checkbox */}
         {item.kind === 'info' && !isPastOrDone ? (
           <button
             type="button"
             onClick={() => onAcknowledge(item.id)}
             aria-label={`Got it: ${item.title}`}
-            className="shrink-0 min-h-[38px] px-2.5 -ml-1 rounded-lg text-[12.5px] font-medium inline-flex items-center ui-btn-ghost text-[var(--theme-ink-body)]"
+            className="shrink-0 min-h-[36px] px-2.5 -ml-1 rounded-lg text-[12.5px] font-medium inline-flex items-center ui-btn-ghost text-[var(--theme-ink-body)]"
           >
-            <span>Got it</span>
+            Got it
           </button>
         ) : (
           <button
@@ -250,88 +270,86 @@ export function UpdateRow({
           </button>
         )}
 
-        {/* Zone 2 & 3 Trigger */}
         <button
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded((prev) => !prev)}
-          className="flex-1 min-w-0 min-h-[42px] flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-1.5 text-left rounded-lg px-1 py-1 cursor-pointer"
+          className="flex min-h-[42px] min-w-0 flex-1 items-center gap-3 rounded-lg px-1 py-1 text-left cursor-pointer"
         >
-          {/* Zone 2: Category dot + label, 15px Title, quiet group chip, indicators */}
-          <div className="min-w-0 flex items-center gap-2.5 flex-1 overflow-hidden">
-            {item.subject && (
-              <span className="inline-flex shrink-0 items-center gap-1.5 text-[12.5px] font-medium text-[var(--theme-ink-muted)]">
-                <span
-                  className="h-2 w-2 rounded-full shrink-0"
-                  style={{ backgroundColor: getSubjectDotColor(item.subject) }}
-                  aria-hidden="true"
-                />
-                <span>{item.subject}</span>
-              </span>
-            )}
-
-            <span
-              className={`text-[15px] font-medium truncate transition-[color,opacity] duration-150 ${
-                isPastOrDone
-                  ? 'line-through decoration-[var(--theme-ink-muted)] text-[var(--theme-ink-muted)]'
-                  : 'text-[var(--theme-ink)]'
-              }`}
-            >
-              {item.title}
-            </span>
-
-            {showGroupBadge && item.group_title && (
+          {/* Title + subline */}
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-center gap-2">
               <span
-                title={`From group: ${item.group_title}`}
-                className="hidden lg:inline-block shrink-0 max-w-[132px] truncate rounded-md bg-[var(--theme-surface-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--theme-ink-muted)]"
+                className={`truncate text-[15px] font-medium transition-[color,opacity] duration-150 ${
+                  isPastOrDone
+                    ? 'line-through decoration-[var(--theme-ink-muted)] text-[var(--theme-ink-muted)]'
+                    : 'text-[var(--theme-ink)]'
+                }`}
               >
-                {item.group_title}
+                {item.title}
               </span>
-            )}
+              {item.is_new && !isPastOrDone && (
+                <span className="shrink-0 rounded-md bg-[var(--theme-badge-bg)] px-1.5 py-0.5 text-[11.5px] font-semibold text-[var(--theme-accent-mid)]">
+                  New
+                </span>
+              )}
+              {isPinned && (
+                <Pin className="h-3.5 w-3.5 shrink-0 text-[var(--theme-accent-mid)]" aria-label="Pinned" />
+              )}
+              {item.has_attachment && (
+                <Paperclip
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--theme-ink-muted)]"
+                  aria-label="Has attachment"
+                />
+              )}
+            </div>
 
-            {item.has_attachment && (
-              <Paperclip
-                className="w-3.5 h-3.5 shrink-0 text-[var(--theme-ink-muted)]"
-                aria-label="Has attachment"
-              />
-            )}
-
-            {item.status === 'pinned' && (
-              <Pin className="w-3.5 h-3.5 shrink-0 text-[var(--theme-accent-mid)]" aria-label="Pinned" />
-            )}
-
-            {item.is_new && !isPastOrDone && (
-              <span className="shrink-0 rounded-md bg-[var(--theme-badge-bg)] px-1.5 py-0.5 text-[12px] font-semibold text-[var(--theme-accent-mid)]">
-                New
-              </span>
+            {hasSubline && (
+              <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12.5px] text-[var(--theme-ink-muted)]">
+                {item.subject && (
+                  <span className="inline-flex shrink-0 items-center gap-1.5 font-medium">
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: getSubjectDotColor(item.subject) }}
+                      aria-hidden="true"
+                    />
+                    {item.subject}
+                  </span>
+                )}
+                {item.subject && showGroupBadge && item.group_title && (
+                  <span aria-hidden="true">·</span>
+                )}
+                {showGroupBadge && item.group_title && (
+                  <span className="truncate" title={`From group: ${item.group_title}`}>
+                    {item.group_title}
+                  </span>
+                )}
+              </div>
             )}
           </div>
 
-          {/* Zone 3: Consistent right-aligned metadata column */}
-          <div className="flex items-center justify-end gap-2 shrink-0 sm:ml-auto sm:min-w-[144px]">
+          {/* Right: status + due + chevron */}
+          <div className="flex shrink-0 items-center justify-end gap-2">
             {item.archive_prompt && (
               <span className="rounded-md bg-[var(--theme-warning-bg)] px-2 py-0.5 text-[12px] font-medium text-[var(--theme-warning-ink)]">
                 Archive?
               </span>
             )}
-
             {showUrgentBadge && (
               <span className="inline-flex items-center gap-1 rounded-md bg-[var(--theme-warning-bg)] px-2 py-0.5 text-[12px] font-semibold text-[var(--theme-warning-ink)]">
-                <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                 Urgent
               </span>
             )}
-
             {dueChip && (
               <span
-                className={`rounded-lg px-2.5 py-0.5 font-mono text-[12px] font-medium tabular-nums whitespace-nowrap ${duePillClass}`}
+                className={`whitespace-nowrap rounded-lg px-2.5 py-0.5 font-mono text-[12px] font-medium tabular-nums ${duePillClass}`}
               >
                 {dueChip}
               </span>
             )}
-
             <ChevronDown
-              className={`w-4 h-4 shrink-0 text-[var(--theme-ink-muted)] transition-transform duration-200 ${
+              className={`h-4 w-4 shrink-0 text-[var(--theme-ink-muted)] transition-transform duration-200 ${
                 expanded ? 'rotate-180 text-[var(--theme-ink)]' : ''
               }`}
               aria-hidden="true"
@@ -340,7 +358,7 @@ export function UpdateRow({
         </button>
       </div>
 
-      {/* Expanded Details */}
+      {/* Expanded details */}
       <AnimatePresence initial={false}>
         {expanded && (
           <motion.div
@@ -350,22 +368,23 @@ export function UpdateRow({
             transition={{ duration: reduced ? 0.01 : 0.2, ease: EASE_OUT_EXPO }}
             style={{ overflow: 'hidden', transformOrigin: 'top' }}
           >
-            <div className="px-3.5 sm:px-4 pb-4 pt-3 border-t border-[var(--theme-border-subtle)] bg-[var(--theme-surface-soft)] rounded-b-2xl space-y-3">
+            <div className="space-y-3 rounded-b-2xl border-t border-[var(--theme-border-subtle)] bg-[var(--theme-surface-soft)] px-4 pb-3 pt-3.5 sm:px-5">
+              {/* Notices */}
               {item.archive_prompt && (
-                <div className="rounded-xl bg-[var(--theme-warning-bg)] p-3 text-[13px] text-[var(--theme-warning-ink)] flex flex-wrap items-center justify-between gap-2">
-                  <span>This pinned FYI note is over 30 days old. Archive to Done &amp; Past?</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--theme-warning-bg)] p-3 text-[13px] text-[var(--theme-warning-ink)]">
+                  <span>Pinned for over 30 days. Archive it?</span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => onAcknowledge(item.id)}
-                      className="min-h-[36px] rounded-lg px-3 py-1 text-[12.5px] ui-btn-primary"
+                      className="min-h-[34px] rounded-lg px-3 py-1 text-[12.5px] ui-btn-primary"
                     >
                       Archive
                     </button>
                     <button
                       type="button"
                       onClick={() => onKeepPinned(item.id)}
-                      className="min-h-[36px] rounded-lg bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] px-3 py-1 text-[12.5px] font-medium transition-colors cursor-pointer"
+                      className="min-h-[34px] rounded-lg bg-[var(--theme-surface-elevated)] px-3 py-1 text-[12.5px] font-medium text-[var(--theme-ink-body)] transition-colors hover:bg-[var(--theme-surface-tint)] cursor-pointer"
                     >
                       Keep 30d
                     </button>
@@ -373,18 +392,11 @@ export function UpdateRow({
                 </div>
               )}
 
-              {latestHistory && (
-                <div className="flex items-center gap-2 rounded-xl bg-[var(--theme-badge-bg)] px-3 py-1.5 text-[12.5px] text-[var(--theme-accent-mid)]">
-                  <History className="w-3.5 h-3.5 shrink-0" />
-                  <span>Updated: {latestHistory.note}</span>
-                </div>
-              )}
-
               {item.suggested_change && (
-                <div className="rounded-xl bg-[var(--theme-warning-bg)] p-3 text-[13px] text-[var(--theme-warning-ink)] space-y-2">
+                <div className="space-y-2 rounded-xl bg-[var(--theme-warning-bg)] p-3 text-[13px] text-[var(--theme-warning-ink)]">
                   <div className="flex items-center gap-1.5 font-semibold">
-                    <Sparkles className="w-4 h-4" />
-                    <span>Suggested update from newer message</span>
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                    Newer message suggests a change
                   </div>
                   <p>
                     {item.suggested_change.note} ({item.suggested_change.due_date || 'no date'}{' '}
@@ -394,14 +406,14 @@ export function UpdateRow({
                     <button
                       type="button"
                       onClick={() => onAcceptSuggestion(item.id)}
-                      className="min-h-[36px] rounded-lg px-3 py-1.5 text-[12.5px] ui-btn-primary"
+                      className="min-h-[34px] rounded-lg px-3 py-1.5 text-[12.5px] ui-btn-primary"
                     >
-                      Accept update
+                      Accept
                     </button>
                     <button
                       type="button"
                       onClick={() => onIgnoreSuggestion(item.id)}
-                      className="min-h-[36px] rounded-lg bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] px-3 py-1.5 text-[12.5px] font-medium transition-colors cursor-pointer"
+                      className="min-h-[34px] rounded-lg bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink-body)] transition-colors hover:bg-[var(--theme-surface-tint)] cursor-pointer"
                     >
                       Ignore
                     </button>
@@ -409,143 +421,120 @@ export function UpdateRow({
                 </div>
               )}
 
-              {item.confidence < 0.7 && (
-                <div className="inline-flex items-center gap-1.5 rounded-md bg-[var(--theme-warning-bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-warning-ink)]">
-                  <AlertTriangle className="w-3.5 h-3.5" />
-                  Auto-extracted, please verify
+              {(latestHistory || item.confidence < 0.7) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {latestHistory && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--theme-badge-bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-accent-mid)]">
+                      <History className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      Updated: {latestHistory.note}
+                    </span>
+                  )}
+                  {item.confidence < 0.7 && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--theme-warning-bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-warning-ink)]">
+                      <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                      Please verify
+                    </span>
+                  )}
                 </div>
               )}
 
+              {/* Summary or edit form */}
               {editing ? (
                 <form
                   onSubmit={handleSave}
-                  className="space-y-2.5 rounded-xl bg-[var(--theme-surface-elevated)] p-3 shadow-xs"
+                  className="space-y-3 rounded-xl bg-[var(--theme-surface-elevated)] p-3.5 shadow-xs"
                 >
                   <div>
-                    <label className="block text-[12.5px] font-medium text-[var(--theme-ink-body)] mb-1">
-                      Title
-                    </label>
+                    <label className={labelCls}>Title</label>
                     <input
                       type="text"
                       value={draftTitle}
                       onChange={(e) => setDraftTitle(e.target.value)}
-                      className="w-full h-[38px] rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-2.5 text-[13.5px] text-[var(--theme-ink)]"
+                      className={fieldCls}
                       required
+                      autoFocus
                     />
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div>
-                      <label className="block text-[12.5px] font-medium text-[var(--theme-ink-body)] mb-1">
-                        Due date
-                      </label>
+                      <label className={labelCls}>Due date</label>
                       <input
                         type="date"
                         value={draftDate}
                         onChange={(e) => setDraftDate(e.target.value)}
-                        className="w-full h-[38px] rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-2.5 text-[13px] font-mono tabular-nums text-[var(--theme-ink)]"
+                        className={`${fieldCls} font-mono tabular-nums`}
                       />
                     </div>
                     <div>
-                      <label className="block text-[12.5px] font-medium text-[var(--theme-ink-body)] mb-1">
-                        Due time
-                      </label>
+                      <label className={labelCls}>Due time</label>
                       <input
                         type="time"
                         value={draftTime}
                         onChange={(e) => setDraftTime(e.target.value)}
-                        className="w-full h-[38px] rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-2.5 text-[13px] font-mono tabular-nums text-[var(--theme-ink)]"
+                        className={`${fieldCls} font-mono tabular-nums`}
                       />
                     </div>
                     <div>
-                      <label className="block text-[12.5px] font-medium text-[var(--theme-ink-body)] mb-1">
-                        Subject
-                      </label>
-                      <div className="relative">
-                        <select
-                          aria-label="Subject"
-                          value={subjectChoice}
-                          onChange={(e) => setSubjectChoice(e.target.value)}
-                          className="w-full h-[38px] appearance-none rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] pl-2.5 pr-8 text-[13px] text-[var(--theme-ink)]"
-                        >
-                          <option value="">None</option>
-                          {subjectOptions.map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                          <option value={ADD_NEW_SUBJECT}>+ Add new…</option>
-                        </select>
-                        <ChevronDown
-                          className="w-3.5 h-3.5 text-[var(--theme-ink-muted)] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
-                          aria-hidden="true"
-                        />
-                      </div>
+                      <SelectField
+                        label="Subject"
+                        aria-label="Subject"
+                        value={subjectChoice}
+                        onChange={(e) => setSubjectChoice(e.target.value)}
+                      >
+                        <option value="">None</option>
+                        {subjectOptions.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                        <option value={ADD_NEW_SUBJECT}>+ Add new…</option>
+                      </SelectField>
                       {subjectChoice === ADD_NEW_SUBJECT && (
                         <input
                           type="text"
                           value={customSubject}
                           onChange={(e) => setCustomSubject(e.target.value)}
                           placeholder="New subject name"
-                          className="mt-1.5 w-full h-[38px] rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-2.5 text-[13px] text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)]"
+                          className={`${fieldCls} mt-1.5`}
                           autoFocus
                         />
                       )}
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[12.5px] font-medium text-[var(--theme-ink-body)] mb-1">
-                        Section
-                      </label>
-                      <div className="relative">
-                        <select
-                          value={draftSection}
-                          onChange={(e) => setDraftSection(e.target.value as 'academic' | 'events' | 'lost_found')}
-                          className="w-full h-[38px] appearance-none rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] pl-2.5 pr-8 text-[13px] text-[var(--theme-ink)]"
-                        >
-                          <option value="academic">Academic &amp; Important</option>
-                          <option value="events">Events &amp; Clubs</option>
-                          <option value="lost_found">Lost &amp; Found</option>
-                        </select>
-                        <ChevronDown
-                          className="w-3.5 h-3.5 text-[var(--theme-ink-muted)] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
-                          aria-hidden="true"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-[12.5px] font-medium text-[var(--theme-ink-body)] mb-1">
-                        Kind
-                      </label>
-                      <div className="relative">
-                        <select
-                          value={draftKind}
-                          onChange={(e) => setDraftKind(e.target.value as UpdateKind)}
-                          className="w-full h-[38px] appearance-none rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] pl-2.5 pr-8 text-[13px] text-[var(--theme-ink)]"
-                        >
-                          <option value="deadline">Deadline (task)</option>
-                          <option value="event">Event (attend)</option>
-                          <option value="info">FYI / Info</option>
-                        </select>
-                        <ChevronDown
-                          className="w-3.5 h-3.5 text-[var(--theme-ink-muted)] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
-                          aria-hidden="true"
-                        />
-                      </div>
-                    </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <SelectField
+                      label="Section"
+                      value={draftSection}
+                      onChange={(e) =>
+                        setDraftSection(e.target.value as 'academic' | 'events' | 'lost_found')
+                      }
+                    >
+                      <option value="academic">Academic &amp; Important</option>
+                      <option value="events">Events &amp; Clubs</option>
+                      <option value="lost_found">Lost &amp; Found</option>
+                    </SelectField>
+                    <SelectField
+                      label="Kind"
+                      value={draftKind}
+                      onChange={(e) => setDraftKind(e.target.value as UpdateKind)}
+                    >
+                      <option value="deadline">Deadline</option>
+                      <option value="event">Event</option>
+                      <option value="info">FYI</option>
+                    </SelectField>
                   </div>
                   <div className="flex items-center gap-2 pt-1">
                     <button
                       type="submit"
                       disabled={savingEdit}
-                      className="min-h-[38px] rounded-lg px-3.5 py-1.5 text-[13px] ui-btn-primary"
+                      className="min-h-[38px] rounded-xl px-4 py-1.5 text-[13px] ui-btn-primary"
                     >
-                      {savingEdit ? 'Saving...' : 'Save changes'}
+                      {savingEdit ? 'Saving…' : 'Save'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditing(false)}
-                      className="min-h-[38px] rounded-lg px-3.5 py-1.5 text-[13px] font-medium ui-btn-tonal"
+                      className="min-h-[38px] rounded-xl px-4 py-1.5 text-[13px] font-medium ui-btn-tonal"
                     >
                       Cancel
                     </button>
@@ -553,112 +542,110 @@ export function UpdateRow({
                 </form>
               ) : (
                 item.summary && (
-                  <p className="text-[14px] leading-relaxed text-[var(--theme-ink-body)]">{item.summary}</p>
+                  <p className="max-w-[72ch] text-[14px] leading-relaxed text-[var(--theme-ink)]">
+                    {item.summary}
+                  </p>
                 )
               )}
 
-              {item.attachment_name && (
-                <div className="inline-flex items-center gap-2 rounded-lg bg-[var(--theme-surface-tint)] px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink-strong)] max-w-full overflow-hidden">
-                  <FileText className="w-3.5 h-3.5 shrink-0 text-[var(--theme-ink-muted)]" />
-                  <span className="truncate">{item.attachment_name}</span>
-                </div>
-              )}
-
-              {item.original_excerpt && (
-                <div className="flex items-start gap-2.5 rounded-xl bg-[var(--theme-surface-elevated)] border-l-2 border-[var(--theme-border-strong)] px-3 py-2 text-[12.5px] text-[var(--theme-ink-body)]">
-                  <Quote className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--theme-ink-muted)]" />
-                  <div className="space-y-1 min-w-0">
-                    <span className="italic leading-snug block break-words">
-                      {showFullQuote ? item.original_excerpt : quoteInfo.text}
-                    </span>
-                    {quoteInfo.isTruncated && (
-                      <button
-                        type="button"
-                        onClick={() => setShowFullQuote((v) => !v)}
-                        className="rounded-md px-1.5 py-0.5 -ml-1.5 text-[12.5px] font-medium text-[var(--theme-accent-mid)] ui-btn-ghost"
-                      >
-                        {showFullQuote ? 'Show less' : 'Show full message'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center gap-3 text-[12.5px] text-[var(--theme-ink-muted)]">
-                <span className="inline-flex items-center gap-1.5 font-medium text-[var(--theme-ink-strong)]">
-                  <User className="w-3.5 h-3.5 text-[var(--theme-ink-muted)]" />
-                  {item.sender_name}
-                  {item.sender_role && (
-                    <span className="rounded bg-[var(--theme-surface-tint-hover)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--theme-ink-strong)]">
-                      {item.sender_role}
-                    </span>
-                  )}
-                </span>
-                <span className="inline-flex items-center gap-1 text-[12.5px] text-[var(--theme-ink-muted)] tabular-nums">
-                  <Clock className="w-3.5 h-3.5" />
-                  Posted {formatRelativeAge(item.msg_timestamp)}
-                </span>
+              {/* One quiet meta line */}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-[var(--theme-ink-muted)] tabular-nums">
+                <span className="font-medium text-[var(--theme-ink-body)]">{item.sender_name}</span>
+                {item.sender_role && (
+                  <span className="rounded bg-[var(--theme-surface-tint-hover)] px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--theme-ink-strong)]">
+                    {item.sender_role}
+                  </span>
+                )}
+                <span aria-hidden="true">·</span>
+                <span>{formatRelativeAge(item.msg_timestamp)}</span>
                 {item.edited_by_user && (
-                  <span className="text-[12.5px] text-[var(--theme-ink-muted)]">· Edited by you</span>
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>Edited</span>
+                  </>
+                )}
+                {item.attachment_name && (
+                  <span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-[var(--theme-surface-tint)] px-2 py-0.5 font-medium text-[var(--theme-ink-strong)]">
+                    <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{item.attachment_name}</span>
+                  </span>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--theme-border-subtle)]">
-                <div className="flex flex-wrap items-center gap-1.5">
+              {/* Original message: hidden until asked for */}
+              {item.original_excerpt && (
+                <div>
                   <button
                     type="button"
-                    onClick={() => setEditing((v) => !v)}
-                    className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] hover:text-[var(--theme-ink)] active:scale-[0.98] transition-[background-color,color,transform] duration-150 shadow-xs cursor-pointer"
+                    aria-expanded={showQuote}
+                    onClick={() => setShowQuote((v) => !v)}
+                    className="-ml-1.5 inline-flex min-h-[30px] items-center gap-1.5 rounded-md px-1.5 text-[12.5px] font-medium text-[var(--theme-accent-mid)] ui-btn-ghost"
                   >
-                    <Pencil className="w-3.5 h-3.5" />
+                    <Quote className="h-3.5 w-3.5" aria-hidden="true" />
+                    {showQuote ? 'Hide original message' : 'Original message'}
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                        showQuote ? 'rotate-180' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  {showQuote && (
+                    <p className="mt-1.5 max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border-l-2 border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-3.5 py-2.5 text-[12.5px] italic leading-relaxed text-[var(--theme-ink-body)]">
+                      {item.original_excerpt}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Actions */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--theme-border-subtle)] pt-2.5">
+                <div className="-ml-2 flex items-center gap-0.5">
+                  <button type="button" onClick={() => setEditing((v) => !v)} className={ghostActionCls}>
+                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                     Edit
                   </button>
-
                   <button
                     type="button"
-                    onClick={() =>
-                      onStatusChange(item.id, item.status === 'pinned' ? 'active' : 'pinned')
-                    }
-                    className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium active:scale-[0.98] transition-[background-color,color,transform] duration-150 cursor-pointer ${
-                      item.status === 'pinned'
-                        ? 'bg-[var(--theme-chip-active-bg)] text-[var(--theme-ink)] font-semibold shadow-xs'
-                        : 'bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] hover:text-[var(--theme-ink)] shadow-xs'
+                    onClick={() => onStatusChange(item.id, isPinned ? 'active' : 'pinned')}
+                    aria-pressed={isPinned}
+                    className={`${ghostActionCls} ${
+                      isPinned ? 'bg-[var(--theme-chip-active-bg)] !text-[var(--theme-ink)] font-semibold' : ''
                     }`}
                   >
-                    <Pin className="w-3.5 h-3.5" />
-                    {item.status === 'pinned' ? 'Pinned' : 'Pin'}
+                    <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+                    {isPinned ? 'Pinned' : 'Pin'}
                   </button>
-
                   <button
                     type="button"
                     onClick={() => onDismiss(item)}
-                    className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink-muted)] hover:text-[var(--theme-danger-ink)] hover:bg-[var(--theme-danger-bg)] active:scale-[0.98] transition-[background-color,color,transform] duration-150 shadow-xs cursor-pointer"
+                    title="Dismiss"
+                    aria-label={`Dismiss ${item.title}`}
+                    className="inline-flex h-[34px] w-[34px] items-center justify-center rounded-lg text-[var(--theme-ink-muted)] transition-colors duration-150 hover:bg-[var(--theme-danger-bg)] hover:text-[var(--theme-danger-ink)] active:scale-[0.98] cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Dismiss
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
-
-                  {item.primary_msg_id != null && item.primary_msg_id > 0 && (
-                    <span className="font-mono text-[12px] tabular-nums text-[var(--theme-ink-muted)] px-1">
-                      #{item.primary_msg_id}
-                    </span>
-                  )}
                 </div>
 
-                {item.telegram_link ? (
+                {hasTelegramLink ? (
                   <a
-                    href={item.telegram_link}
+                    href={item.telegram_link!}
                     target="_blank"
                     rel="noreferrer"
-                    className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--theme-accent-mid)] hover:bg-[var(--theme-surface-tint)] active:scale-[0.98] transition-[background-color,transform] duration-150 shadow-xs"
+                    title={
+                      item.primary_msg_id != null && item.primary_msg_id > 0
+                        ? `Message #${item.primary_msg_id}`
+                        : undefined
+                    }
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] font-semibold text-[var(--theme-accent-mid)] transition-colors hover:bg-[var(--theme-badge-bg)]"
                   >
                     Open in Telegram
-                    <ExternalLink className="w-3.5 h-3.5" />
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                   </a>
                 ) : (
-                  <span className="text-[12.5px] text-[var(--theme-ink-muted)]">
-                    {item.is_personal ? 'Personal todo' : 'Deep-link unavailable'}
-                  </span>
+                  item.is_personal && (
+                    <span className="text-[12.5px] text-[var(--theme-ink-muted)]">Personal todo</span>
+                  )
                 )}
               </div>
             </div>
