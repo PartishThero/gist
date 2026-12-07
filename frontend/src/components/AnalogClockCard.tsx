@@ -82,10 +82,10 @@ export function AnalogClockCard({
   const ticks = Array.from({ length: 60 }, (_, i) => i * 6)
 
   return (
-    <div className="rounded-[20px] glass-card p-3.5 sm:p-4 space-y-3.5">
+    <div className="h-full rounded-[20px] glass-card p-3.5 sm:p-4 flex flex-col justify-between gap-3.5">
       <div className="flex items-center gap-4">
         {/* Hero Analog Clock Dial */}
-        <div className="relative shrink-0 w-[92px] h-[92px] rounded-full bg-[var(--theme-surface-soft)] border border-[var(--theme-border)] shadow-[inset_0_2px_6px_var(--theme-shadow-soft)]">
+        <div className="relative shrink-0 w-[92px] h-[92px] rounded-full bg-[var(--theme-surface-soft)] shadow-[inset_0_2px_6px_var(--theme-shadow-soft)]">
           <svg viewBox="0 0 100 100" className="w-full h-full" aria-hidden="true">
             {ticks.map((deg) => {
               const isHour = deg % 30 === 0
@@ -166,15 +166,15 @@ export function AnalogClockCard({
         </div>
       </div>
 
-      {/* Three balanced icon stat chips */}
-      <div className="grid grid-cols-3 gap-1.5 pt-2.5 border-t border-[var(--theme-border-subtle)]">
+      {/* Three balanced borderless icon stat chips */}
+      <div className="grid grid-cols-3 gap-1.5">
         <button
           type="button"
           onClick={onFilterOverdue}
-          className={`min-h-[44px] rounded-xl border px-2 py-1.5 text-left transition-[background-color,border-color,transform] duration-150 active:scale-[0.97] cursor-pointer ${
+          className={`min-h-[44px] rounded-xl px-2.5 py-1.5 text-left transition-[background-color,color,transform] duration-150 active:scale-[0.98] cursor-pointer ${
             overdueCount > 0
-              ? 'bg-[var(--theme-warning-bg)] border-[var(--theme-warning-border)] text-[var(--theme-warning-ink)] hover:bg-[var(--theme-warning-bg-hover)]'
-              : 'bg-[var(--theme-surface-soft)] border-[var(--theme-border)] text-[var(--theme-ink-muted)] hover:bg-[var(--theme-surface-tint)]'
+              ? 'bg-[var(--theme-warning-bg)] text-[var(--theme-warning-ink)] hover:bg-[var(--theme-warning-bg-hover)]'
+              : 'ui-btn-tonal text-[var(--theme-ink-muted)]'
           }`}
         >
           <div className="flex items-center gap-1 text-[15px] font-semibold leading-none tabular-nums">
@@ -187,7 +187,7 @@ export function AnalogClockCard({
         <button
           type="button"
           onClick={onFilterToday}
-          className="min-h-[44px] rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] px-2 py-1.5 text-left text-[var(--theme-ink-strong)] hover:bg-[var(--theme-surface-tint)] active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer"
+          className="min-h-[44px] rounded-xl px-2.5 py-1.5 text-left ui-btn-tonal text-[var(--theme-ink-strong)]"
         >
           <div className="flex items-center gap-1 text-[15px] font-semibold leading-none tabular-nums">
             <CalendarCheck className="w-3.5 h-3.5 shrink-0 text-[var(--theme-accent-mid)]" aria-hidden="true" />
@@ -199,7 +199,7 @@ export function AnalogClockCard({
         <button
           type="button"
           onClick={onFilterUrgent}
-          className="min-h-[44px] rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] px-2 py-1.5 text-left text-[var(--theme-ink-strong)] hover:bg-[var(--theme-surface-tint)] active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer"
+          className="min-h-[44px] rounded-xl px-2.5 py-1.5 text-left ui-btn-tonal text-[var(--theme-ink-strong)]"
         >
           <div className="flex items-center gap-1 text-[15px] font-semibold leading-none tabular-nums">
             <Flame className="w-3.5 h-3.5 shrink-0 text-[var(--theme-warning-accent)]" aria-hidden="true" />

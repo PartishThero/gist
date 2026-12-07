@@ -138,8 +138,14 @@ export default function App() {
 
   const [focusedIndex, setFocusedIndex] = useState(-1)
   const [draggingId, setDraggingId] = useState<string | null>(null)
+  const [dragOverId, setDragOverId] = useState<string | null>(null)
   const [editTrigger, setEditTrigger] = useState(0)
-  const [animateInitial] = useState(true)
+  const [animateInitial, setAnimateInitial] = useState(true)
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setAnimateInitial(false), 450)
+    return () => window.clearTimeout(id)
+  }, [])
 
   const searchRef = useRef<HTMLInputElement | null>(null)
   const toastTimerRef = useRef<number | null>(null)
@@ -645,8 +651,8 @@ export default function App() {
     : statusInfo.last_sync_status || 'Not synced yet'
 
   return (
-    <div className="min-h-dvh w-full app-viewport">
-      <div className="w-full min-h-dvh glass-shell app-shell-grid">
+    <div className="min-h-dvh w-full app-viewport glass-shell">
+      <div className="w-full min-h-dvh app-shell-grid">
         {/* Left Sidebar */}
         <aside className="flex flex-col gap-3.5 app-sidebar-scroll">
           {/* Brand & Workspace Header */}
@@ -671,7 +677,7 @@ export default function App() {
                   onClick={() => setConnectionsModal({ open: true, tab: 'telegram' })}
                   title="Connections & API Keys"
                   aria-label="Open connections"
-                  className="rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] p-2 text-[var(--theme-ink-muted)] transition hover:border-[var(--theme-accent-mid)] hover:bg-[var(--theme-surface-tint)] hover:text-[var(--theme-ink)] cursor-pointer"
+                  className="rounded-xl p-2 ui-btn-tonal text-[var(--theme-ink-muted)]"
                 >
                   <Link2 className="h-4 w-4" />
                 </button>
@@ -680,7 +686,7 @@ export default function App() {
                   onClick={() => setSettingsOpen(true)}
                   title="Settings"
                   aria-label="Open settings"
-                  className="rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] p-2 text-[var(--theme-ink-muted)] transition hover:border-[var(--theme-accent-mid)] hover:bg-[var(--theme-surface-tint)] hover:text-[var(--theme-ink)] cursor-pointer"
+                  className="rounded-xl p-2 ui-btn-tonal text-[var(--theme-ink-muted)]"
                 >
                   <Settings className="h-4 w-4" />
                 </button>
@@ -702,12 +708,9 @@ export default function App() {
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
+                  data-active={mobileCalendarOpen || Boolean(filters.selectedDate)}
                   onClick={() => setMobileCalendarOpen((v) => !v)}
-                  className={`inline-flex sm:hidden items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[12px] font-medium transition cursor-pointer ${
-                    mobileCalendarOpen || filters.selectedDate
-                      ? 'border-[var(--theme-accent-mid)] bg-[var(--theme-chip-active-bg)] text-[var(--theme-ink)]'
-                      : 'border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-body)]'
-                  }`}
+                  className="inline-flex sm:hidden items-center gap-1 rounded-xl px-2.5 py-1.5 text-[12px] font-medium ui-btn-tonal"
                 >
                   <CalendarDays className="h-3.5 w-3.5" />
                   <span>{filters.selectedDate ? 'Date' : 'Cal'}</span>
@@ -716,7 +719,7 @@ export default function App() {
                   type="button"
                   onClick={() => void handleSyncNow()}
                   disabled={syncing}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--theme-accent)] px-3 py-1.5 text-[12px] font-semibold text-[var(--theme-accent-ink)] shadow-xs transition hover:bg-[var(--theme-accent-hover)] disabled:opacity-55 cursor-pointer"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12px] ui-btn-primary shadow-xs"
                 >
                   {syncing ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -791,7 +794,7 @@ export default function App() {
             <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5">
               <LayoutGroup id="section-tabs">
                 <nav
-                  className="mobile-tabs-scroll flex sm:flex-wrap items-center gap-1.5"
+                  className="mobile-tabs-scroll ui-rail inline-flex sm:flex-wrap items-center gap-1 rounded-2xl p-1"
                   aria-label="Sections"
                 >
                   {SECTION_TABS.map((t) => {
@@ -803,10 +806,10 @@ export default function App() {
                         key={t.key}
                         type="button"
                         onClick={() => setSection(t.key)}
-                        className={`relative shrink-0 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-[13px] font-semibold transition-colors cursor-pointer ${
+                        className={`relative shrink-0 inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 py-1 text-[13px] font-semibold transition-colors duration-150 cursor-pointer ${
                           active
                             ? 'text-[var(--theme-accent-ink)]'
-                            : 'border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)]'
+                            : 'text-[var(--theme-ink-body)] hover:text-[var(--theme-ink)]'
                         }`}
                       >
                         {active && (
@@ -816,7 +819,7 @@ export default function App() {
                               duration: reducedMotion ? 0 : 0.22,
                               ease: [0.23, 1, 0.32, 1],
                             }}
-                            className="absolute inset-0 rounded-xl bg-[var(--theme-accent)] shadow-sm"
+                            className="absolute inset-0 rounded-xl bg-[var(--theme-accent)] shadow-xs"
                             aria-hidden="true"
                           />
                         )}
@@ -842,7 +845,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleMarkNewSeen}
-                    className="min-h-[38px] rounded-xl border border-[var(--theme-badge-border)] bg-[var(--theme-badge-bg)] px-2.5 py-1.5 text-[12px] font-semibold text-[var(--theme-accent-mid)] hover:bg-[var(--theme-chip-active-bg)] cursor-pointer tabular-nums"
+                    className="min-h-[38px] rounded-xl bg-[var(--theme-badge-bg)] hover:bg-[var(--theme-chip-active-bg)] px-2.5 py-1.5 text-[12px] font-semibold text-[var(--theme-accent-mid)] transition-colors cursor-pointer tabular-nums"
                   >
                     {counts.new_since_last_visit} new · Mark read
                   </button>
@@ -851,10 +854,8 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setFocusMode((f) => !f)}
-                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12.5px] font-semibold transition cursor-pointer ${
-                    focusMode
-                      ? 'border-[var(--theme-accent)] bg-[var(--theme-accent)] text-[var(--theme-accent-ink)]'
-                      : 'border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)]'
+                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px] font-semibold ${
+                    focusMode ? 'ui-btn-primary' : 'ui-btn-tonal'
                   }`}
                 >
                   {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
@@ -865,7 +866,7 @@ export default function App() {
                   type="button"
                   onClick={() => setPaletteOpen(true)}
                   aria-label="Quick search palette"
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink-muted)] hover:bg-[var(--theme-surface-tint)] hover:text-[var(--theme-ink)] cursor-pointer"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12.5px] font-medium ui-btn-tonal text-[var(--theme-ink-muted)]"
                 >
                   <Search className="h-3.5 w-3.5" />
                   <kbd className="hidden sm:inline font-mono text-[11px]">⌘K</kbd>
@@ -875,7 +876,7 @@ export default function App() {
 
             {/* Setup Guide Banner (non-blocking) */}
             {setupIncomplete && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] px-3.5 sm:px-4 py-3">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[var(--theme-surface-soft)] px-3.5 sm:px-4 py-3">
                 <div className="text-[12.5px] text-[var(--theme-ink-body)]">
                   <span className="font-semibold text-[var(--theme-ink)]">Quick setup:</span> connect your
                   Telegram account, Gemini key, and groups to pull updates automatically — all stored
@@ -885,10 +886,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setConnectionsModal({ open: true, tab: 'telegram' })}
-                    className={`rounded-lg px-2.5 py-1.5 sm:py-1 text-[12px] font-semibold cursor-pointer ${
+                    className={`rounded-lg px-2.5 py-1.5 sm:py-1 text-[12px] font-semibold cursor-pointer transition ${
                       statusInfo.telegram_configured
-                        ? 'bg-[var(--theme-badge-bg)] text-[var(--theme-accent-mid)] border border-[var(--theme-badge-border)]'
-                        : 'bg-[var(--theme-accent)] text-[var(--theme-accent-ink)]'
+                        ? 'bg-[var(--theme-badge-bg)] text-[var(--theme-accent-mid)]'
+                        : 'ui-btn-primary'
                     }`}
                   >
                     {statusInfo.telegram_configured ? '✓ Telegram' : '1. Telegram'}
@@ -896,10 +897,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setConnectionsModal({ open: true, tab: 'gemini' })}
-                    className={`rounded-lg px-2.5 py-1.5 sm:py-1 text-[12px] font-semibold cursor-pointer ${
+                    className={`rounded-lg px-2.5 py-1.5 sm:py-1 text-[12px] font-semibold cursor-pointer transition ${
                       statusInfo.gemini_configured
-                        ? 'bg-[var(--theme-badge-bg)] text-[var(--theme-accent-mid)] border border-[var(--theme-badge-border)]'
-                        : 'bg-[var(--theme-surface-elevated)] border border-[var(--theme-border-strong)] text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)]'
+                        ? 'bg-[var(--theme-badge-bg)] text-[var(--theme-accent-mid)]'
+                        : 'bg-[var(--theme-surface-elevated)] text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)] shadow-xs'
                     }`}
                   >
                     {statusInfo.gemini_configured ? '✓ Gemini Key' : '2. Gemini Key'}
@@ -907,10 +908,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setConnectionsModal({ open: true, tab: 'groups' })}
-                    className={`rounded-lg px-2.5 py-1.5 sm:py-1 text-[12px] font-semibold cursor-pointer ${
+                    className={`rounded-lg px-2.5 py-1.5 sm:py-1 text-[12px] font-semibold cursor-pointer transition ${
                       statusInfo.monitored_groups_count > 0
-                        ? 'bg-[var(--theme-badge-bg)] text-[var(--theme-accent-mid)] border border-[var(--theme-badge-border)]'
-                        : 'bg-[var(--theme-surface-elevated)] border border-[var(--theme-border-strong)] text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)]'
+                        ? 'bg-[var(--theme-badge-bg)] text-[var(--theme-accent-mid)]'
+                        : 'bg-[var(--theme-surface-elevated)] text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)] shadow-xs'
                     }`}
                   >
                     {statusInfo.monitored_groups_count > 0
@@ -973,7 +974,7 @@ export default function App() {
             </AnimatePresence>
 
             {/* Time-based Groups */}
-            <div className="mt-4 space-y-5 flex-1 app-feed-scroll">
+            <motion.div layoutScroll className="mt-4 flex-1 app-feed-scroll">
               {grouped.length === 0 ? (
                 <div className="rounded-2xl glass-card p-7 sm:p-10 text-center space-y-2.5">
                   <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-[var(--theme-surface-tint)] text-[var(--theme-accent-mid)]">
@@ -998,7 +999,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={clearAllFilters}
-                        className="min-h-[38px] rounded-xl border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)] cursor-pointer"
+                        className="min-h-[38px] rounded-xl px-3.5 py-1.5 text-[12.5px] font-medium ui-btn-tonal"
                       >
                         Clear filters
                       </button>
@@ -1007,7 +1008,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => updateFilters({ scope: 'all' })}
-                        className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)] cursor-pointer"
+                        className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[12.5px] font-medium ui-btn-tonal"
                       >
                         <span>{counts.undated} undated items</span>
                         <ArrowRight className="w-3.5 h-3.5" />
@@ -1017,7 +1018,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setFocusMode(false)}
-                        className="min-h-[38px] rounded-xl border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)] cursor-pointer"
+                        className="min-h-[38px] rounded-xl px-3.5 py-1.5 text-[12.5px] font-medium ui-btn-tonal"
                       >
                         Exit focus mode
                       </button>
@@ -1025,184 +1026,222 @@ export default function App() {
                   </div>
                 </div>
               ) : (
-                <>
-                  {grouped.map((group) => {
-                    const isOpen =
-                      group.key === 'overdue'
-                        ? true
-                        : collapsePrefs[group.key] !== undefined
-                          ? Boolean(collapsePrefs[group.key])
-                          : group.key === 'past'
-                            ? false
-                            : group.key === 'undated'
-                              ? group.items.length <= 5
-                              : true
+                <LayoutGroup key={section} id={`feed-layout-${section}`}>
+                  <div className="space-y-5">
+                    {grouped.map((group) => {
+                      const isOpen =
+                        group.key === 'overdue'
+                          ? true
+                          : collapsePrefs[group.key] !== undefined
+                            ? Boolean(collapsePrefs[group.key])
+                            : group.key === 'past'
+                              ? false
+                              : group.key === 'undated'
+                                ? group.items.length <= 5
+                                : true
 
-                    const showAllInGroup = Boolean(expandedCaps[group.key]) || group.items.length <= GROUP_CAP
-                    const visibleSlice = showAllInGroup ? group.items : group.items.slice(0, GROUP_CAP)
-                    const remainingCount = group.items.length - visibleSlice.length
-                    const canReorder = group.key !== 'past'
-                    const isPastSection = group.key === 'past'
+                      const showAllInGroup = Boolean(expandedCaps[group.key]) || group.items.length <= GROUP_CAP
+                      const visibleSlice = showAllInGroup ? group.items : group.items.slice(0, GROUP_CAP)
+                      const remainingCount = group.items.length - visibleSlice.length
+                      const canReorder = group.key !== 'past'
+                      const isPastSection = group.key === 'past'
 
-                    return (
-                      <section
-                        key={group.key}
-                        aria-label={group.label}
-                        className={
-                          group.isAmber
-                            ? 'rounded-2xl bg-[var(--theme-warning-bg)]/55 border border-[var(--theme-warning-border)]/45 p-2.5 sm:p-3'
-                            : isPastSection
-                              ? 'opacity-80'
-                              : ''
-                        }
-                      >
-                        <div
-                          className={`sticky-section-header ${
-                            group.isAmber ? 'sticky-section-header-amber' : ''
-                          } flex items-center gap-2.5 mb-2`}
+                      return (
+                        <motion.section
+                          key={group.key}
+                          layout={reducedMotion ? false : 'position'}
+                          transition={{
+                            layout: { duration: reducedMotion ? 0 : 0.24, ease: [0.23, 1, 0.32, 1] },
+                          }}
+                          aria-label={group.label}
+                          className={
+                            group.isAmber
+                              ? 'rounded-2xl bg-[var(--theme-warning-bg)]/50 p-2.5 sm:p-3'
+                              : isPastSection
+                                ? 'opacity-80'
+                                : ''
+                          }
                         >
-                          <button
-                            type="button"
-                            aria-expanded={isOpen}
-                            onClick={() => toggleGroupOpen(group.key, isOpen)}
-                            className={`flex items-center gap-2 text-[15.5px] sm:text-[16px] font-semibold tracking-tight cursor-pointer rounded-lg px-1 py-0.5 ${
-                              group.isAmber
-                                ? 'text-[var(--theme-warning-ink)]'
-                                : isPastSection
-                                  ? 'text-[var(--theme-ink-muted)]'
-                                  : 'text-[var(--theme-ink-strong)]'
-                            }`}
+                          <div
+                            className={`sticky-section-header ${
+                              group.isAmber ? 'sticky-section-header-amber' : ''
+                            } flex items-center gap-2.5 mb-2`}
                           >
-                            {group.key !== 'overdue' && (
-                              <ChevronDown
-                                className={`w-4 h-4 transition-transform duration-200 ${
-                                  isOpen ? '' : '-rotate-90'
-                                }`}
-                                aria-hidden="true"
-                              />
-                            )}
-                            {group.isAmber && <AlertTriangle className="w-4 h-4" aria-hidden="true" />}
-                            <span>{group.label}</span>
-                            <span
-                              className={`rounded-md border px-2 py-0.5 font-mono text-[12px] tabular-nums ${
+                            <button
+                              type="button"
+                              aria-expanded={isOpen}
+                              onClick={() => toggleGroupOpen(group.key, isOpen)}
+                              className={`flex items-center gap-2 text-[15.5px] sm:text-[16px] font-semibold tracking-tight cursor-pointer rounded-lg px-1 py-0.5 ${
                                 group.isAmber
-                                  ? 'bg-[var(--theme-warning-bg)] border-[var(--theme-warning-border)] text-[var(--theme-warning-ink)]'
-                                  : 'bg-[var(--theme-surface-soft)] border-[var(--theme-border)] text-[var(--theme-ink-body)]'
+                                  ? 'text-[var(--theme-warning-ink)]'
+                                  : isPastSection
+                                    ? 'text-[var(--theme-ink-muted)]'
+                                    : 'text-[var(--theme-ink-strong)]'
                               }`}
                             >
-                              {group.items.length}
-                            </span>
-                          </button>
-
-                          <span
-                            className={`h-px flex-1 ${
-                              group.isAmber
-                                ? 'bg-[var(--theme-warning-border)]/50'
-                                : 'bg-[var(--theme-border-subtle)]'
-                            }`}
-                            aria-hidden="true"
-                          />
-
-                          {group.key === 'overdue' && counts.old_overdue_count > 0 && (
-                            <button
-                              type="button"
-                              onClick={handleDismissOldOverdue}
-                              className="min-h-[34px] shrink-0 inline-flex items-center gap-1 rounded-lg border border-[var(--theme-warning-border)] bg-[var(--theme-surface-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-ink-muted)] hover:text-[var(--theme-danger-ink)] hover:border-[var(--theme-danger-border)] hover:bg-[var(--theme-danger-bg)] cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span className="hidden sm:inline">Dismiss old overdue (14d+)</span>
-                              <span className="sm:hidden">Dismiss 14d+</span>
-                            </button>
-                          )}
-
-                          {group.key === 'past' && isOpen && (
-                            <button
-                              type="button"
-                              onClick={handleClearPast}
-                              className="min-h-[34px] shrink-0 inline-flex items-center gap-1 rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-ink-muted)] hover:text-[var(--theme-danger-ink)] hover:border-[var(--theme-danger-border)] hover:bg-[var(--theme-danger-bg)] cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              Clear past
-                            </button>
-                          )}
-                        </div>
-
-                        {isOpen && (
-                          <div className="space-y-2">
-                            {visibleSlice.map((item, idx) => (
-                              <AnimatedRow
-                                key={item.id}
-                                index={idx}
-                                animateOnMount={animateInitial}
-                              >
-                                <UpdateRow
-                                  item={item}
-                                  timezone={timezone}
-                                  availableSubjects={counts.subjects}
-                                  showGroupBadge={showGroupBadges}
-                                  isFocused={
-                                    focusedIndex >= 0 && flatVisibleItems[focusedIndex]?.id === item.id
-                                  }
-                                  isDragging={draggingId === item.id}
-                                  draggableEnabled={canReorder}
-                                  forceEditTrigger={editTrigger}
-                                  onStatusChange={handleStatusChange}
-                                  onAcknowledge={handleAcknowledge}
-                                  onKeepPinned={handleKeepPinned}
-                                  onDismiss={handleDismiss}
-                                  onEditSave={handleEditSave}
-                                  onAcceptSuggestion={handleAcceptSuggestion}
-                                  onIgnoreSuggestion={handleIgnoreSuggestion}
-                                  onDragStartItem={(id) => setDraggingId(id)}
-                                  onDropOnItem={(targetId) => {
-                                    if (draggingId !== null) {
-                                      handleReorderBucket(group.items, draggingId, targetId)
-                                    }
-                                    setDraggingId(null)
-                                  }}
-                                  onMoveStep={(id, dir) => {
-                                    const curIdx = group.items.findIndex((x) => x.id === id)
-                                    const swapIdx = dir === 'up' ? curIdx - 1 : curIdx + 1
-                                    if (curIdx !== -1 && swapIdx >= 0 && swapIdx < group.items.length) {
-                                      handleReorderBucket(group.items, id, group.items[swapIdx].id)
-                                    }
-                                  }}
+                              {group.key !== 'overdue' && (
+                                <ChevronDown
+                                  className={`w-4 h-4 transition-transform duration-200 ${
+                                    isOpen ? '' : '-rotate-90'
+                                  }`}
+                                  aria-hidden="true"
                                 />
-                              </AnimatedRow>
-                            ))}
+                              )}
+                              {group.isAmber && <AlertTriangle className="w-4 h-4" aria-hidden="true" />}
+                              <span>{group.label}</span>
+                              <span
+                                className={`rounded-md px-2 py-0.5 font-mono text-[12px] tabular-nums ${
+                                  group.isAmber
+                                    ? 'bg-[var(--theme-warning-bg)] text-[var(--theme-warning-ink)]'
+                                    : 'bg-[var(--theme-surface-soft)] text-[var(--theme-ink-body)]'
+                                }`}
+                              >
+                                {group.items.length}
+                              </span>
+                            </button>
 
-                            {remainingCount > 0 && (
+                            <span
+                              className={`h-px flex-1 ${
+                                group.isAmber
+                                  ? 'bg-[var(--theme-warning-border)]/40'
+                                  : 'bg-[var(--theme-border-subtle)]'
+                              }`}
+                              aria-hidden="true"
+                            />
+
+                            {group.key === 'overdue' && counts.old_overdue_count > 0 && (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setExpandedCaps((c) => ({ ...c, [group.key]: true }))
-                                }
-                                className="w-full min-h-[38px] rounded-xl border border-dashed border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated-muted)] text-[12.5px] font-medium text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-elevated)] hover:text-[var(--theme-ink)] cursor-pointer"
+                                onClick={handleDismissOldOverdue}
+                                className="min-h-[34px] shrink-0 inline-flex items-center gap-1 rounded-lg bg-[var(--theme-surface-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-ink-muted)] hover:text-[var(--theme-danger-ink)] hover:bg-[var(--theme-danger-bg)] transition-colors cursor-pointer"
                               >
-                                Show {remainingCount} more
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">Dismiss old overdue (14d+)</span>
+                                <span className="sm:hidden">Dismiss 14d+</span>
+                              </button>
+                            )}
+
+                            {group.key === 'past' && isOpen && (
+                              <button
+                                type="button"
+                                onClick={handleClearPast}
+                                className="min-h-[34px] shrink-0 inline-flex items-center gap-1 rounded-lg bg-[var(--theme-surface-soft)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-ink-muted)] hover:text-[var(--theme-danger-ink)] hover:bg-[var(--theme-danger-bg)] transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Clear past
                               </button>
                             )}
                           </div>
-                        )}
-                      </section>
-                    )
-                  })}
 
-                  {/* Calm bottom footer so open whitespace below short lists feels intentional */}
-                  <div className="pt-2 pb-4">
-                    <div className="flex items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--theme-border)] bg-[var(--theme-surface-soft)]/70 px-4 py-3 text-[12.5px] text-[var(--theme-ink-muted)] tabular-nums">
-                      <CheckCircle2 className="h-4 w-4 text-[var(--theme-accent-mid)] shrink-0" aria-hidden="true" />
-                      <span>
-                        All caught up
-                        {statusInfo.last_synced_at
-                          ? ` · Synced ${formatRelativeAge(statusInfo.last_synced_at, nowTick)}`
-                          : ' · Ready for quick tasks or Telegram sync'}
-                      </span>
-                    </div>
+                          <AnimatePresence initial={false}>
+                            {isOpen && (
+                              <motion.div
+                                initial={reducedMotion ? { opacity: 1 } : { height: 0, opacity: 0 }}
+                                animate={{ height: 'auto', opacity: 1 }}
+                                exit={reducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                                transition={{
+                                  duration: reducedMotion ? 0 : 0.22,
+                                  ease: [0.23, 1, 0.32, 1],
+                                }}
+                                style={{ overflow: 'hidden' }}
+                              >
+                                <div className="space-y-2 pb-0.5">
+                                  {visibleSlice.map((item, idx) => (
+                                    <AnimatedRow
+                                      key={item.id}
+                                      rowId={item.id}
+                                      index={idx}
+                                      animateOnMount={animateInitial}
+                                      isElevated={draggingId === item.id || item.status === 'pinned'}
+                                    >
+                                      <UpdateRow
+                                        item={item}
+                                        timezone={timezone}
+                                        availableSubjects={counts.subjects}
+                                        showGroupBadge={showGroupBadges}
+                                        isFocused={
+                                          focusedIndex >= 0 && flatVisibleItems[focusedIndex]?.id === item.id
+                                        }
+                                        isDragging={draggingId === item.id}
+                                        isDropTarget={
+                                          draggingId !== null &&
+                                          draggingId !== item.id &&
+                                          dragOverId === item.id
+                                        }
+                                        draggableEnabled={canReorder}
+                                        forceEditTrigger={editTrigger}
+                                        onStatusChange={handleStatusChange}
+                                        onAcknowledge={handleAcknowledge}
+                                        onKeepPinned={handleKeepPinned}
+                                        onDismiss={handleDismiss}
+                                        onEditSave={handleEditSave}
+                                        onAcceptSuggestion={handleAcceptSuggestion}
+                                        onIgnoreSuggestion={handleIgnoreSuggestion}
+                                        onDragStartItem={(id) => {
+                                          setDraggingId(id)
+                                          setDragOverId(null)
+                                        }}
+                                        onDragEnterItem={(id) => setDragOverId(id)}
+                                        onDragEndItem={() => {
+                                          setDraggingId(null)
+                                          setDragOverId(null)
+                                        }}
+                                        onDropOnItem={(targetId) => {
+                                          if (draggingId !== null) {
+                                            handleReorderBucket(group.items, draggingId, targetId)
+                                          }
+                                          setDraggingId(null)
+                                          setDragOverId(null)
+                                        }}
+                                        onMoveStep={(id, dir) => {
+                                          const curIdx = group.items.findIndex((x) => x.id === id)
+                                          const swapIdx = dir === 'up' ? curIdx - 1 : curIdx + 1
+                                          if (curIdx !== -1 && swapIdx >= 0 && swapIdx < group.items.length) {
+                                            handleReorderBucket(group.items, id, group.items[swapIdx].id)
+                                          }
+                                        }}
+                                      />
+                                    </AnimatedRow>
+                                  ))}
+
+                                  {remainingCount > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedCaps((c) => ({ ...c, [group.key]: true }))
+                                      }
+                                      className="w-full min-h-[38px] rounded-xl text-[12.5px] font-medium ui-btn-tonal"
+                                    >
+                                      Show {remainingCount} more
+                                    </button>
+                                  )}
+                                </div>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </motion.section>
+                      )
+                    })}
+
+                    {/* Quiet divider footer instead of a bordered box */}
+                    <motion.div
+                      layout={reducedMotion ? false : 'position'}
+                      className="pt-3 pb-4"
+                    >
+                      <div className="flex items-center justify-center gap-2 border-t border-[var(--theme-border-subtle)]/70 pt-4 text-[12.5px] text-[var(--theme-ink-muted)] tabular-nums">
+                        <CheckCircle2 className="h-4 w-4 text-[var(--theme-accent-mid)] shrink-0" aria-hidden="true" />
+                        <span>
+                          All caught up
+                          {statusInfo.last_synced_at
+                            ? ` · Synced ${formatRelativeAge(statusInfo.last_synced_at, nowTick)}`
+                            : ' · Ready for quick tasks or Telegram sync'}
+                        </span>
+                      </div>
+                    </motion.div>
                   </div>
-                </>
+                </LayoutGroup>
               )}
-            </div>
+            </motion.div>
           </div>
         </main>
       </div>

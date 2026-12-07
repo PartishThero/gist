@@ -75,7 +75,7 @@ export function MiniCalendarCard({
   }
 
   return (
-    <div className="space-y-2">
+    <div className="h-full flex flex-col gap-2">
       <div className="flex items-center justify-between px-0.5">
         <span className="text-[13.5px] font-semibold text-[var(--theme-ink-strong)] tabular-nums">
           {monthName}
@@ -85,7 +85,7 @@ export function MiniCalendarCard({
             <button
               type="button"
               onClick={() => onSelectDate(null)}
-              className="mr-1 min-h-[28px] text-[12px] font-medium text-[var(--theme-ink-body)] hover:text-[var(--theme-ink)] px-2 py-0.5 rounded-md bg-[var(--theme-surface-tint)] hover:bg-[var(--theme-surface-tint-hover)] transition-colors cursor-pointer"
+              className="mr-1 min-h-[28px] text-[12px] font-medium px-2 py-0.5 rounded-md ui-btn-tonal"
             >
               Clear
             </button>
@@ -94,7 +94,7 @@ export function MiniCalendarCard({
             type="button"
             aria-label="Previous month"
             onClick={() => setViewDate(new Date(year, month - 1, 1))}
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--theme-ink-muted)] hover:text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)] active:scale-95 transition-[background-color,transform] duration-150 cursor-pointer"
+            className="w-8 h-8 rounded-lg flex items-center justify-center ui-btn-ghost"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -102,14 +102,14 @@ export function MiniCalendarCard({
             type="button"
             aria-label="Next month"
             onClick={() => setViewDate(new Date(year, month + 1, 1))}
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--theme-ink-muted)] hover:text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)] active:scale-95 transition-[background-color,transform] duration-150 cursor-pointer"
+            className="w-8 h-8 rounded-lg flex items-center justify-center ui-btn-ghost"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      <div className="rounded-[20px] glass-card p-3">
+      <div className="flex-1 flex flex-col justify-between rounded-[20px] glass-card p-3">
         <div className="grid grid-cols-7 gap-y-1 text-center mb-1">
           {WEEKDAYS.map((w) => (
             <div key={w} className="text-[12px] font-medium text-[var(--theme-ink-muted)] py-1">
@@ -180,12 +180,9 @@ export function MiniCalendarCard({
 
         <button
           type="button"
+          data-active={selectedDate === 'undated'}
           onClick={() => onSelectDate(selectedDate === 'undated' ? null : 'undated')}
-          className={`mt-2.5 w-full min-h-[38px] sm:min-h-[36px] rounded-xl border px-2.5 py-1.5 text-[12.5px] font-medium flex items-center justify-between transition-colors cursor-pointer ${
-            selectedDate === 'undated'
-              ? 'bg-[var(--theme-chip-active-bg)] border-[var(--theme-accent)] text-[var(--theme-ink)]'
-              : 'bg-[var(--theme-surface-soft)] border-[var(--theme-border)] text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)]'
-          }`}
+          className="mt-2.5 w-full min-h-[38px] sm:min-h-[36px] rounded-xl ui-btn-tonal px-2.5 py-1.5 text-[12.5px] font-medium flex items-center justify-between"
         >
           <span className="inline-flex items-center gap-1.5">
             <CalendarX className="w-3.5 h-3.5 text-[var(--theme-ink-muted)]" />

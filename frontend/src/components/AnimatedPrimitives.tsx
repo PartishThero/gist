@@ -4,29 +4,50 @@ import { motion, useReducedMotion } from 'motion/react'
 const EASE_OUT_EXPO: [number, number, number, number] = [0.23, 1, 0.32, 1]
 
 interface AnimatedRowProps {
+  rowId: string
   children: React.ReactNode
   index: number
   animateOnMount: boolean
+  isElevated?: boolean
 }
 
 /**
- * Entrance animation runs on first load only (no re-stagger on filter/search changes),
- * and honors prefers-reduced-motion.
+ * Coordinates smooth row entrance on initial mount alongside Framer Motion
+ * layout position transitions for reordering, pinning, and priority changes.
  */
-export function AnimatedRow({ children, index, animateOnMount }: AnimatedRowProps) {
+export function AnimatedRow({
+  rowId,
+  children,
+  index,
+  animateOnMount,
+  isElevated = false,
+}: AnimatedRowProps) {
   const reduced = useReducedMotion()
-  const shouldAnimate = animateOnMount && !reduced
-  const delay = shouldAnimate ? Math.min(index * 0.035, 0.21) : 0
+  const shouldAnimateMount = animateOnMount && !reduced
+  const delay = shouldAnimateMount ? Math.min(index * 0.032, 0.19) : 0
 
   return (
     <motion.div
-      className="w-full min-w-0"
-      initial={shouldAnimate ? { opacity: 0, y: 6 } : false}
+      layout={reduced ? false : 'position'}
+      layoutId={reduced ? undefined : `feed-row-${rowId}`}
+      className={`w-full min-w-0 relative ${isElevated ? 'z-10' : 'z-0'}`}
+      initial={shouldAnimateMount ? { opacity: 0, y: 6 } : false}
       animate={{ opacity: 1, y: 0 }}
       transition={{
-        duration: shouldAnimate ? 0.22 : 0,
-        delay,
-        ease: EASE_OUT_EXPO,
+        layout: {
+          duration: reduced ? 0 : 0.24,
+          ease: EASE_OUT_EXPO,
+        },
+        opacity: {
+          duration: reduced ? 0.01 : 0.2,
+          delay,
+          ease: EASE_OUT_EXPO,
+        },
+        y: {
+          duration: reduced ? 0.01 : 0.22,
+          delay,
+          ease: EASE_OUT_EXPO,
+        },
       }}
     >
       {children}
@@ -56,7 +77,7 @@ export function CountUp({ value, className = '' }: CountUpProps) {
     const diff = value - start
     if (diff === 0) return
 
-    const duration = 240
+    const duration = 220
     const startTime = performance.now()
     let rafId = 0
 

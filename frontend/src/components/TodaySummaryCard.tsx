@@ -29,7 +29,7 @@ export function TodaySummaryCard({
   }).format(now)
 
   return (
-    <div className="rounded-[20px] glass-card p-3.5 sm:p-4 space-y-2.5">
+    <div className="h-full rounded-[20px] glass-card p-3.5 sm:p-4 flex flex-col justify-between gap-2.5">
       <div className="flex items-center justify-between">
         <span className="text-[12px] font-mono font-medium text-[var(--theme-ink-muted)]">Today</span>
         <span className="text-[13px] font-semibold text-[var(--theme-ink)] tabular-nums">{dateHeading}</span>
@@ -39,10 +39,10 @@ export function TodaySummaryCard({
         <button
           type="button"
           onClick={onFilterOverdue}
-          className={`min-h-[44px] rounded-xl border px-2 py-1.5 text-left transition-[background-color,border-color,transform] duration-150 active:scale-[0.97] cursor-pointer ${
+          className={`min-h-[44px] rounded-xl px-2.5 py-1.5 text-left transition-[background-color,color,transform] duration-150 active:scale-[0.98] cursor-pointer ${
             overdueCount > 0
-              ? 'bg-[var(--theme-warning-bg)] border-[var(--theme-warning-border)] text-[var(--theme-warning-ink)] hover:bg-[var(--theme-warning-bg-hover)]'
-              : 'bg-[var(--theme-surface-soft)] border-[var(--theme-border)] text-[var(--theme-ink-muted)] hover:bg-[var(--theme-surface-tint)]'
+              ? 'bg-[var(--theme-warning-bg)] text-[var(--theme-warning-ink)] hover:bg-[var(--theme-warning-bg-hover)]'
+              : 'ui-btn-tonal text-[var(--theme-ink-muted)]'
           }`}
         >
           <div className="flex items-center gap-1 text-[16px] font-semibold leading-none tabular-nums">
@@ -55,7 +55,7 @@ export function TodaySummaryCard({
         <button
           type="button"
           onClick={onFilterToday}
-          className="min-h-[44px] rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] px-2 py-1.5 text-left text-[var(--theme-ink-strong)] hover:bg-[var(--theme-surface-tint)] active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer"
+          className="min-h-[44px] rounded-xl px-2.5 py-1.5 text-left ui-btn-tonal text-[var(--theme-ink-strong)]"
         >
           <div className="flex items-center gap-1 text-[16px] font-semibold leading-none tabular-nums">
             <CalendarCheck className="w-3.5 h-3.5 shrink-0 text-[var(--theme-accent-mid)]" aria-hidden="true" />
@@ -67,7 +67,7 @@ export function TodaySummaryCard({
         <button
           type="button"
           onClick={onFilterUrgent}
-          className="min-h-[44px] rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] px-2 py-1.5 text-left text-[var(--theme-ink-strong)] hover:bg-[var(--theme-surface-tint)] active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer"
+          className="min-h-[44px] rounded-xl px-2.5 py-1.5 text-left ui-btn-tonal text-[var(--theme-ink-strong)]"
         >
           <div className="flex items-center gap-1 text-[16px] font-semibold leading-none tabular-nums">
             <Flame className="w-3.5 h-3.5 shrink-0 text-[var(--theme-warning-accent)]" aria-hidden="true" />

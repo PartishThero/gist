@@ -40,6 +40,7 @@ interface UpdateRowProps {
   showGroupBadge?: boolean
   isFocused?: boolean
   isDragging?: boolean
+  isDropTarget?: boolean
   draggableEnabled?: boolean
   forceEditTrigger?: number
   onStatusChange: (id: string, nextStatus: UpdateStatus) => void
@@ -50,6 +51,8 @@ interface UpdateRowProps {
   onAcceptSuggestion: (id: string) => void
   onIgnoreSuggestion: (id: string) => void
   onDragStartItem?: (id: string) => void
+  onDragEnterItem?: (id: string) => void
+  onDragEndItem?: () => void
   onDropOnItem?: (targetId: string) => void
   onMoveStep?: (id: string, direction: 'up' | 'down') => void
 }
@@ -64,6 +67,7 @@ export function UpdateRow({
   showGroupBadge = false,
   isFocused = false,
   isDragging = false,
+  isDropTarget = false,
   draggableEnabled = false,
   forceEditTrigger = 0,
   onStatusChange,
@@ -74,6 +78,8 @@ export function UpdateRow({
   onAcceptSuggestion,
   onIgnoreSuggestion,
   onDragStartItem,
+  onDragEnterItem,
+  onDragEndItem,
   onDropOnItem,
   onMoveStep,
 }: UpdateRowProps) {
@@ -147,30 +153,36 @@ export function UpdateRow({
   const useHatch = isPinned || isDragging || isFocused
 
   const duePillClass = isOverdue
-    ? 'bg-[var(--theme-warning-bg)] border-[var(--theme-warning-border)] text-[var(--theme-warning-ink)]'
+    ? 'bg-[var(--theme-warning-bg)] text-[var(--theme-warning-ink)]'
     : isToday && !isPastOrDone
-      ? 'bg-[var(--theme-today-bg)] border-[var(--theme-today-border)] text-[var(--theme-today-ink)]'
-      : 'bg-[var(--theme-surface-tint)] border-[var(--theme-border)] text-[var(--theme-ink-body)]'
+      ? 'bg-[var(--theme-today-bg)] text-[var(--theme-today-ink)]'
+      : 'bg-[var(--theme-surface-tint)] text-[var(--theme-ink-body)]'
 
   return (
     <div
       data-update-id={item.id}
       draggable={draggableEnabled}
       onDragStart={() => onDragStartItem?.(item.id)}
+      onDragEnter={() => {
+        if (draggableEnabled) onDragEnterItem?.(item.id)
+      }}
       onDragOver={(e) => {
         if (draggableEnabled) e.preventDefault()
       }}
       onDrop={() => onDropOnItem?.(item.id)}
+      onDragEnd={() => onDragEndItem?.()}
       className={`group row-card w-full min-w-0 rounded-2xl border ${
         isFocused ? 'ring-2 ring-[var(--theme-accent-ring)] ring-offset-2 ring-offset-[var(--theme-panel-solid)]' : ''
+      } ${isDropTarget ? 'row-drop-target' : ''} ${
+        isDragging ? 'opacity-65' : ''
       } ${
         useHatch
           ? 'hatch-surface border-[var(--theme-border-strong)]'
           : isPastOrDone
-            ? 'bg-[var(--theme-done-surface)] border-[var(--theme-done-border)] opacity-75'
+            ? 'bg-[var(--theme-done-surface)] border-transparent opacity-75'
             : isOverdue
-              ? 'bg-[var(--theme-surface-elevated)] border-[var(--theme-warning-border)]/70'
-              : 'bg-[var(--theme-surface-elevated)] border-[var(--theme-border)] hover:border-[var(--theme-border-strong)]'
+              ? 'bg-[var(--theme-surface-elevated)] border-[var(--theme-warning-border)]/50'
+              : 'bg-[var(--theme-surface-elevated)] border-[var(--theme-border)]/75 hover:border-[var(--theme-border-strong)]'
       } ${isUrgent ? 'row-urgent-accent' : ''}`}
     >
       {/* Collapsed Row: uniform 56-64px height, inset accent keeps checkboxes pixel-aligned */}
@@ -201,7 +213,7 @@ export function UpdateRow({
             type="button"
             onClick={() => onAcknowledge(item.id)}
             aria-label={`Got it: ${item.title}`}
-            className="shrink-0 min-h-[40px] px-2 -ml-1 rounded-lg text-[12.5px] font-medium inline-flex items-center text-[var(--theme-ink-body)] hover:text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)] transition-colors duration-150 active:scale-95 cursor-pointer"
+            className="shrink-0 min-h-[38px] px-2.5 -ml-1 rounded-lg text-[12.5px] font-medium inline-flex items-center ui-btn-ghost text-[var(--theme-ink-body)]"
           >
             <span>Got it</span>
           </button>
@@ -271,7 +283,7 @@ export function UpdateRow({
             {showGroupBadge && item.group_title && (
               <span
                 title={`From group: ${item.group_title}`}
-                className="hidden md:inline-block shrink-0 max-w-[140px] truncate rounded-md bg-[var(--theme-surface-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--theme-ink-muted)]"
+                className="hidden lg:inline-block shrink-0 max-w-[132px] truncate rounded-md bg-[var(--theme-surface-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--theme-ink-muted)]"
               >
                 {item.group_title}
               </span>
@@ -289,22 +301,22 @@ export function UpdateRow({
             )}
 
             {item.is_new && !isPastOrDone && (
-              <span className="shrink-0 rounded-md bg-[var(--theme-badge-bg)] border border-[var(--theme-badge-border)] px-1.5 py-0.5 text-[12px] font-semibold text-[var(--theme-accent-mid)]">
+              <span className="shrink-0 rounded-md bg-[var(--theme-badge-bg)] px-1.5 py-0.5 text-[12px] font-semibold text-[var(--theme-accent-mid)]">
                 New
               </span>
             )}
           </div>
 
           {/* Zone 3: Consistent right-aligned metadata column */}
-          <div className="flex items-center justify-end gap-2 shrink-0 sm:ml-auto sm:min-w-[148px]">
+          <div className="flex items-center justify-end gap-2 shrink-0 sm:ml-auto sm:min-w-[144px]">
             {item.archive_prompt && (
-              <span className="rounded-md bg-[var(--theme-warning-bg)] border border-[var(--theme-warning-border)] px-2 py-0.5 text-[12px] font-medium text-[var(--theme-warning-ink)]">
+              <span className="rounded-md bg-[var(--theme-warning-bg)] px-2 py-0.5 text-[12px] font-medium text-[var(--theme-warning-ink)]">
                 Archive?
               </span>
             )}
 
             {showUrgentBadge && (
-              <span className="inline-flex items-center gap-1 rounded-md bg-[var(--theme-warning-bg)] border border-[var(--theme-warning-border)] px-2 py-0.5 text-[12px] font-semibold text-[var(--theme-warning-ink)]">
+              <span className="inline-flex items-center gap-1 rounded-md bg-[var(--theme-warning-bg)] px-2 py-0.5 text-[12px] font-semibold text-[var(--theme-warning-ink)]">
                 <AlertTriangle className="w-3 h-3" aria-hidden="true" />
                 Urgent
               </span>
@@ -312,7 +324,7 @@ export function UpdateRow({
 
             {dueChip && (
               <span
-                className={`rounded-lg border px-2.5 py-0.5 font-mono text-[12px] font-medium tabular-nums whitespace-nowrap ${duePillClass}`}
+                className={`rounded-lg px-2.5 py-0.5 font-mono text-[12px] font-medium tabular-nums whitespace-nowrap ${duePillClass}`}
               >
                 {dueChip}
               </span>
@@ -340,20 +352,20 @@ export function UpdateRow({
           >
             <div className="px-3.5 sm:px-4 pb-4 pt-3 border-t border-[var(--theme-border-subtle)] bg-[var(--theme-surface-soft)] rounded-b-2xl space-y-3">
               {item.archive_prompt && (
-                <div className="rounded-xl bg-[var(--theme-warning-bg)] border border-[var(--theme-warning-border)] p-3 text-[13px] text-[var(--theme-warning-ink)] flex flex-wrap items-center justify-between gap-2">
+                <div className="rounded-xl bg-[var(--theme-warning-bg)] p-3 text-[13px] text-[var(--theme-warning-ink)] flex flex-wrap items-center justify-between gap-2">
                   <span>This pinned FYI note is over 30 days old. Archive to Done &amp; Past?</span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => onAcknowledge(item.id)}
-                      className="min-h-[36px] rounded-lg bg-[var(--theme-accent)] px-3 py-1 text-[12.5px] font-medium text-[var(--theme-accent-ink)] hover:bg-[var(--theme-accent-hover)] cursor-pointer"
+                      className="min-h-[36px] rounded-lg px-3 py-1 text-[12.5px] ui-btn-primary"
                     >
                       Archive
                     </button>
                     <button
                       type="button"
                       onClick={() => onKeepPinned(item.id)}
-                      className="min-h-[36px] rounded-lg bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] px-3 py-1 text-[12.5px] font-medium text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] cursor-pointer"
+                      className="min-h-[36px] rounded-lg bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] px-3 py-1 text-[12.5px] font-medium transition-colors cursor-pointer"
                     >
                       Keep 30d
                     </button>
@@ -362,14 +374,14 @@ export function UpdateRow({
               )}
 
               {latestHistory && (
-                <div className="flex items-center gap-2 rounded-xl bg-[var(--theme-badge-bg)] border border-[var(--theme-badge-border)] px-3 py-1.5 text-[12.5px] text-[var(--theme-accent-hover)]">
+                <div className="flex items-center gap-2 rounded-xl bg-[var(--theme-badge-bg)] px-3 py-1.5 text-[12.5px] text-[var(--theme-accent-mid)]">
                   <History className="w-3.5 h-3.5 shrink-0" />
                   <span>Updated: {latestHistory.note}</span>
                 </div>
               )}
 
               {item.suggested_change && (
-                <div className="rounded-xl bg-[var(--theme-warning-bg)] border border-[var(--theme-warning-border)] p-3 text-[13px] text-[var(--theme-warning-ink)] space-y-2">
+                <div className="rounded-xl bg-[var(--theme-warning-bg)] p-3 text-[13px] text-[var(--theme-warning-ink)] space-y-2">
                   <div className="flex items-center gap-1.5 font-semibold">
                     <Sparkles className="w-4 h-4" />
                     <span>Suggested update from newer message</span>
@@ -382,14 +394,14 @@ export function UpdateRow({
                     <button
                       type="button"
                       onClick={() => onAcceptSuggestion(item.id)}
-                      className="min-h-[36px] rounded-lg bg-[var(--theme-accent)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--theme-accent-ink)] hover:bg-[var(--theme-accent-hover)] cursor-pointer"
+                      className="min-h-[36px] rounded-lg px-3 py-1.5 text-[12.5px] ui-btn-primary"
                     >
                       Accept update
                     </button>
                     <button
                       type="button"
                       onClick={() => onIgnoreSuggestion(item.id)}
-                      className="min-h-[36px] rounded-lg bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] cursor-pointer"
+                      className="min-h-[36px] rounded-lg bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] px-3 py-1.5 text-[12.5px] font-medium transition-colors cursor-pointer"
                     >
                       Ignore
                     </button>
@@ -398,7 +410,7 @@ export function UpdateRow({
               )}
 
               {item.confidence < 0.7 && (
-                <div className="inline-flex items-center gap-1.5 rounded-md bg-[var(--theme-warning-bg)] border border-[var(--theme-warning-border)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-warning-ink)]">
+                <div className="inline-flex items-center gap-1.5 rounded-md bg-[var(--theme-warning-bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-warning-ink)]">
                   <AlertTriangle className="w-3.5 h-3.5" />
                   Auto-extracted, please verify
                 </div>
@@ -407,7 +419,7 @@ export function UpdateRow({
               {editing ? (
                 <form
                   onSubmit={handleSave}
-                  className="space-y-2.5 rounded-xl bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] p-3"
+                  className="space-y-2.5 rounded-xl bg-[var(--theme-surface-elevated)] p-3 shadow-xs"
                 >
                   <div>
                     <label className="block text-[12.5px] font-medium text-[var(--theme-ink-body)] mb-1">
@@ -526,14 +538,14 @@ export function UpdateRow({
                     <button
                       type="submit"
                       disabled={savingEdit}
-                      className="min-h-[38px] rounded-lg bg-[var(--theme-accent)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--theme-accent-ink)] hover:bg-[var(--theme-accent-hover)] cursor-pointer"
+                      className="min-h-[38px] rounded-lg px-3.5 py-1.5 text-[13px] ui-btn-primary"
                     >
                       {savingEdit ? 'Saving...' : 'Save changes'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditing(false)}
-                      className="min-h-[38px] rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] cursor-pointer"
+                      className="min-h-[38px] rounded-lg px-3.5 py-1.5 text-[13px] font-medium ui-btn-tonal"
                     >
                       Cancel
                     </button>
@@ -546,14 +558,14 @@ export function UpdateRow({
               )}
 
               {item.attachment_name && (
-                <div className="inline-flex items-center gap-2 rounded-lg bg-[var(--theme-surface-tint)] border border-[var(--theme-border)] px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink-strong)] max-w-full overflow-hidden">
+                <div className="inline-flex items-center gap-2 rounded-lg bg-[var(--theme-surface-tint)] px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink-strong)] max-w-full overflow-hidden">
                   <FileText className="w-3.5 h-3.5 shrink-0 text-[var(--theme-ink-muted)]" />
                   <span className="truncate">{item.attachment_name}</span>
                 </div>
               )}
 
               {item.original_excerpt && (
-                <div className="flex items-start gap-2 rounded-xl bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] px-3 py-2 text-[12.5px] text-[var(--theme-ink-body)]">
+                <div className="flex items-start gap-2.5 rounded-xl bg-[var(--theme-surface-elevated)] border-l-2 border-[var(--theme-border-strong)] px-3 py-2 text-[12.5px] text-[var(--theme-ink-body)]">
                   <Quote className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--theme-ink-muted)]" />
                   <div className="space-y-1 min-w-0">
                     <span className="italic leading-snug block break-words">
@@ -563,7 +575,7 @@ export function UpdateRow({
                       <button
                         type="button"
                         onClick={() => setShowFullQuote((v) => !v)}
-                        className="text-[12.5px] font-medium text-[var(--theme-accent-mid)] hover:underline cursor-pointer"
+                        className="rounded-md px-1.5 py-0.5 -ml-1.5 text-[12.5px] font-medium text-[var(--theme-accent-mid)] ui-btn-ghost"
                       >
                         {showFullQuote ? 'Show less' : 'Show full message'}
                       </button>
@@ -596,7 +608,7 @@ export function UpdateRow({
                   <button
                     type="button"
                     onClick={() => setEditing((v) => !v)}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer"
+                    className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] hover:text-[var(--theme-ink)] active:scale-[0.98] transition-[background-color,color,transform] duration-150 shadow-xs cursor-pointer"
                   >
                     <Pencil className="w-3.5 h-3.5" />
                     Edit
@@ -607,10 +619,10 @@ export function UpdateRow({
                     onClick={() =>
                       onStatusChange(item.id, item.status === 'pinned' ? 'active' : 'pinned')
                     }
-                    className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12.5px] font-medium active:scale-[0.97] transition-[background-color,transform] duration-150 cursor-pointer ${
+                    className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium active:scale-[0.98] transition-[background-color,color,transform] duration-150 cursor-pointer ${
                       item.status === 'pinned'
-                        ? 'bg-[var(--theme-chip-active-bg)] border-[var(--theme-accent-mid)] text-[var(--theme-ink)]'
-                        : 'bg-[var(--theme-surface-elevated)] border-[var(--theme-border-strong)] text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)]'
+                        ? 'bg-[var(--theme-chip-active-bg)] text-[var(--theme-ink)] font-semibold shadow-xs'
+                        : 'bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] hover:text-[var(--theme-ink)] shadow-xs'
                     }`}
                   >
                     <Pin className="w-3.5 h-3.5" />
@@ -620,7 +632,7 @@ export function UpdateRow({
                   <button
                     type="button"
                     onClick={() => onDismiss(item)}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink-muted)] hover:text-[var(--theme-danger-ink)] hover:border-[var(--theme-danger-border)] hover:bg-[var(--theme-danger-bg)] active:scale-[0.97] transition-[background-color,color,transform] duration-150 cursor-pointer"
+                    className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--theme-ink-muted)] hover:text-[var(--theme-danger-ink)] hover:bg-[var(--theme-danger-bg)] active:scale-[0.98] transition-[background-color,color,transform] duration-150 shadow-xs cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Dismiss
@@ -638,7 +650,7 @@ export function UpdateRow({
                     href={item.telegram_link}
                     target="_blank"
                     rel="noreferrer"
-                    className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--theme-accent)] bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--theme-accent-mid)] hover:bg-[var(--theme-surface-tint)] active:scale-[0.97] transition-[background-color,transform] duration-150"
+                    className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--theme-accent-mid)] hover:bg-[var(--theme-surface-tint)] active:scale-[0.98] transition-[background-color,transform] duration-150 shadow-xs"
                   >
                     Open in Telegram
                     <ExternalLink className="w-3.5 h-3.5" />

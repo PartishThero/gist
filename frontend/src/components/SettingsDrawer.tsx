@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
 import { ChevronDown, Download, Keyboard, Trash2, X } from 'lucide-react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { useEffect, useRef, useState } from 'react'
 import type { LocalWorkspace } from '../lib/localStore'
 
 interface SettingsDrawerProps {
@@ -12,6 +13,9 @@ interface SettingsDrawerProps {
   onOpenConnections: (tab: 'telegram' | 'gemini' | 'groups') => void
   onClose: () => void
 }
+
+const EASE_DRAWER: [number, number, number, number] = [0.32, 0.72, 0, 1]
+const EASE_OUT_EXPO: [number, number, number, number] = [0.23, 1, 0.32, 1]
 
 const TIMEZONE_OPTIONS = [
   'Asia/Kolkata',
@@ -38,20 +42,31 @@ export function SettingsDrawer({
   onClose,
 }: SettingsDrawerProps) {
   const [confirmClear, setConfirmClear] = useState(false)
+  const reduced = useReducedMotion()
+  const closeBtnRef = useRef<HTMLButtonElement>(null)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
     if (!open) {
       setConfirmClear(false)
+      if (previousFocusRef.current) {
+        previousFocusRef.current.focus()
+        previousFocusRef.current = null
+      }
       return
     }
+    previousFocusRef.current = document.activeElement as HTMLElement | null
+    const focusTimer = window.setTimeout(() => closeBtnRef.current?.focus(), 60)
+
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', handleEsc)
-    return () => window.removeEventListener('keydown', handleEsc)
+    return () => {
+      window.clearTimeout(focusTimer)
+      window.removeEventListener('keydown', handleEsc)
+    }
   }, [open, onClose])
-
-  if (!open) return null
 
   const browserTz = (() => {
     try {
@@ -83,187 +98,230 @@ export function SettingsDrawer({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-[var(--theme-backdrop-scrim)] backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Settings"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-    >
-      <div className="flex h-full w-full sm:max-w-md flex-col border-l border-[var(--theme-border)] bg-[var(--theme-surface-overlay)] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[var(--theme-border)] px-5 sm:px-6 py-4">
-          <div>
-            <h2 className="text-base font-semibold text-[var(--theme-ink)]">Settings</h2>
-            <p className="text-xs text-[var(--theme-ink-subtle)]">Browser-only workspace preferences</p>
-          </div>
-          <button
-            type="button"
+    <AnimatePresence>
+      {open && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Settings"
+        >
+          {/* Blurred backdrop overlay */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reduced ? 0.01 : 0.2, ease: EASE_OUT_EXPO }}
             onClick={onClose}
-            aria-label="Close settings"
-            className="rounded-lg p-1.5 text-[var(--theme-ink-muted)] transition hover:bg-[var(--theme-surface-tint)] hover:text-[var(--theme-ink)] cursor-pointer"
+            className="fixed inset-0 bg-[var(--theme-backdrop-scrim)] backdrop-blur-[6px]"
+            aria-hidden="true"
+          />
+
+          {/* Sliding drawer surface */}
+          <motion.div
+            initial={reduced ? { opacity: 0 } : { x: '100%' }}
+            animate={reduced ? { opacity: 1 } : { x: 0 }}
+            exit={reduced ? { opacity: 0 } : { x: '100%' }}
+            transition={{
+              duration: reduced ? 0.01 : 0.28,
+              ease: EASE_DRAWER,
+            }}
+            className="relative z-10 flex h-full w-full sm:max-w-[400px] sm:rounded-l-[24px] overflow-hidden flex-col drawer-surface"
           >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <div className="flex-1 space-y-5 overflow-y-auto px-5 sm:px-6 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-          {/* Connections quick jump */}
-          <section className="space-y-2">
-            <h3 className="text-xs font-semibold tracking-wide text-[var(--theme-ink-subtle)] uppercase">
-              Sources &amp; API Keys
-            </h3>
-            <div className="rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] p-3.5 text-xs text-[var(--theme-ink-body)]">
-              <p>
-                Telegram:{' '}
-                <strong className="text-[var(--theme-ink)]">
-                  {workspace.telegram.sessionString
-                    ? workspace.telegram.displayName || 'Connected'
-                    : 'Not connected'}
-                </strong>
-              </p>
-              <p className="mt-1">
-                Gemini Key:{' '}
-                <strong className="text-[var(--theme-ink)]">
-                  {workspace.geminiApiKey ? 'Configured in browser' : 'Not set'}
-                </strong>
-              </p>
-              <p className="mt-1">
-                Monitored groups:{' '}
-                <strong className="text-[var(--theme-ink)] tabular-nums">
-                  {workspace.groups.filter((g) => g.enabled).length}
-                </strong>
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose()
-                  onOpenConnections('telegram')
-                }}
-                className="mt-3 min-h-[36px] rounded-xl bg-[var(--theme-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--theme-accent-ink)] transition hover:bg-[var(--theme-accent-hover)] cursor-pointer"
-              >
-                Manage Connections
-              </button>
-            </div>
-          </section>
-
-          {/* Preferences */}
-          <section className="space-y-3">
-            <h3 className="text-xs font-semibold tracking-wide text-[var(--theme-ink-subtle)] uppercase">
-              Display &amp; Timezone
-            </h3>
-
-            <div>
-              <label
-                htmlFor="settings-timezone-select"
-                className="mb-1 block text-xs font-medium text-[var(--theme-ink-body)]"
-              >
-                Planner Timezone
-              </label>
-              <div className="relative">
-                <select
-                  id="settings-timezone-select"
-                  value={workspace.timezone}
-                  onChange={(e) => onChangeTimezone(e.target.value)}
-                  className="w-full h-[38px] appearance-none rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] pl-3 pr-8 text-xs text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent-mid)] cursor-pointer"
-                >
-                  {tzChoices.map((tz) => (
-                    <option key={tz} value={tz}>
-                      {tz}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  className="w-3.5 h-3.5 text-[var(--theme-ink-muted)] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
-                  aria-hidden="true"
-                />
-              </div>
-            </div>
-
-            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3.5 py-2.5">
+            <div className="flex items-center justify-between border-b border-[var(--theme-border-subtle)] px-5 sm:px-6 py-4">
               <div>
-                <p className="text-xs font-medium text-[var(--theme-ink)]">Analog Clock Widget</p>
-                <p className="text-xs text-[var(--theme-ink-subtle)]">Show live clock in sidebar</p>
+                <h2 className="text-[16px] font-semibold text-[var(--theme-ink)]">Settings</h2>
+                <p className="text-[12px] text-[var(--theme-ink-subtle)]">
+                  Browser-only workspace preferences
+                </p>
               </div>
-              <input
-                type="checkbox"
-                checked={analogClockEnabled}
-                onChange={onToggleAnalogClock}
-                className="h-4 w-4 accent-[var(--theme-accent)]"
-              />
-            </label>
-          </section>
-
-          {/* Keyboard shortcuts */}
-          <section className="space-y-2">
-            <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[var(--theme-ink-subtle)] uppercase">
-              <Keyboard className="h-3.5 w-3.5" />
-              Shortcuts
-            </h3>
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] p-3 text-xs text-[var(--theme-ink-body)]">
-              <span>Command palette</span>
-              <span className="text-right font-mono font-medium text-[var(--theme-ink)]">⌘K / Ctrl+K</span>
-              <span>Search items</span>
-              <span className="text-right font-mono font-medium text-[var(--theme-ink)]">/</span>
-              <span>Quick add task</span>
-              <span className="text-right font-mono font-medium text-[var(--theme-ink)]">N</span>
-              <span>Sync Telegram</span>
-              <span className="text-right font-mono font-medium text-[var(--theme-ink)]">S</span>
-            </div>
-          </section>
-
-          {/* Local Backup & Reset */}
-          <section className="space-y-2 border-t border-[var(--theme-border)] pt-4">
-            <h3 className="text-xs font-semibold tracking-wide text-[var(--theme-ink-subtle)] uppercase">
-              Local Data
-            </h3>
-            <div className="flex flex-wrap gap-2">
               <button
+                ref={closeBtnRef}
                 type="button"
-                onClick={handleExportWorkspace}
-                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 text-xs font-semibold text-[var(--theme-ink-body)] transition hover:bg-[var(--theme-surface-tint)] cursor-pointer"
+                onClick={onClose}
+                aria-label="Close settings"
+                className="rounded-xl p-1.5 ui-btn-ghost"
               >
-                <Download className="h-3.5 w-3.5" />
-                Export JSON Backup
+                <X className="h-5 w-5" />
               </button>
+            </div>
 
-              {!confirmClear ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClear(true)}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--theme-danger-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 text-xs font-semibold text-[var(--theme-danger-ink)] transition hover:bg-[var(--theme-danger-bg)] cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Clear Local Data
-                </button>
-              ) : (
-                <div className="flex items-center gap-2 rounded-xl border border-[var(--theme-danger-border)] bg-[var(--theme-danger-bg)] px-3 py-2">
-                  <span className="text-xs font-medium text-[var(--theme-danger-ink)]">Erase browser data?</span>
+            <div className="flex-1 space-y-6 overflow-y-auto px-5 sm:px-6 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+              {/* Connections quick jump */}
+              <section className="space-y-2.5">
+                <h3 className="text-[11.5px] font-semibold tracking-wider text-[var(--theme-ink-subtle)] uppercase">
+                  Sources &amp; API Keys
+                </h3>
+                <div className="rounded-2xl bg-[var(--theme-surface-soft)] p-4 text-[12.5px] text-[var(--theme-ink-body)] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Telegram</span>
+                    <strong className="font-semibold text-[var(--theme-ink)]">
+                      {workspace.telegram.sessionString
+                        ? workspace.telegram.displayName || 'Connected'
+                        : 'Not connected'}
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Gemini Key</span>
+                    <strong className="font-semibold text-[var(--theme-ink)]">
+                      {workspace.geminiApiKey ? 'Configured in browser' : 'Not set'}
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Monitored groups</span>
+                    <strong className="font-mono font-semibold text-[var(--theme-ink)] tabular-nums">
+                      {workspace.groups.filter((g) => g.enabled).length}
+                    </strong>
+                  </div>
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose()
+                        onOpenConnections('telegram')
+                      }}
+                      className="w-full min-h-[38px] rounded-xl px-3.5 py-1.5 text-[12.5px] ui-btn-primary"
+                    >
+                      Manage Connections
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              {/* Preferences */}
+              <section className="space-y-3 border-t border-[var(--theme-border-subtle)] pt-5">
+                <h3 className="text-[11.5px] font-semibold tracking-wider text-[var(--theme-ink-subtle)] uppercase">
+                  Display &amp; Timezone
+                </h3>
+
+                <div>
+                  <label
+                    htmlFor="settings-timezone-select"
+                    className="mb-1.5 block text-[12.5px] font-medium text-[var(--theme-ink-body)]"
+                  >
+                    Planner Timezone
+                  </label>
+                  <div className="relative">
+                    <select
+                      id="settings-timezone-select"
+                      value={workspace.timezone}
+                      onChange={(e) => onChangeTimezone(e.target.value)}
+                      className="ui-control ui-btn-tonal w-full appearance-none pl-3 pr-8 text-[12.5px] text-[var(--theme-ink)]"
+                    >
+                      {tzChoices.map((tz) => (
+                        <option key={tz} value={tz}>
+                          {tz}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="w-3.5 h-3.5 text-[var(--theme-ink-muted)] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
+                      aria-hidden="true"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between rounded-2xl bg-[var(--theme-surface-soft)] px-4 py-3">
+                  <div>
+                    <p className="text-[13px] font-medium text-[var(--theme-ink)]">Analog Clock Widget</p>
+                    <p className="text-[12px] text-[var(--theme-ink-subtle)]">Show live clock in sidebar</p>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      onClearWorkspace()
-                      setConfirmClear(false)
-                      onClose()
-                    }}
-                    className="rounded-lg bg-[var(--theme-danger-solid)] px-2.5 py-1 text-xs font-semibold text-[var(--theme-accent-ink)] hover:bg-[var(--theme-danger-solid-hover)] cursor-pointer"
+                    role="switch"
+                    aria-checked={analogClockEnabled}
+                    aria-label="Toggle analog clock widget"
+                    onClick={onToggleAnalogClock}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 cursor-pointer ${
+                      analogClockEnabled
+                        ? 'bg-[var(--theme-accent)]'
+                        : 'bg-[var(--theme-chip-active-bg)]'
+                    }`}
                   >
-                    Confirm
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClear(false)}
-                    className="rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-2 py-1 text-xs font-medium text-[var(--theme-ink-body)] cursor-pointer"
-                  >
-                    Cancel
+                    <span
+                      className={`inline-block h-5 w-5 rounded-full bg-[var(--theme-surface-elevated)] shadow-xs transition-transform duration-200 ${
+                        analogClockEnabled ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
                   </button>
                 </div>
-              )}
+              </section>
+
+              {/* Keyboard shortcuts */}
+              <section className="space-y-2.5 border-t border-[var(--theme-border-subtle)] pt-5">
+                <h3 className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold tracking-wider text-[var(--theme-ink-subtle)] uppercase">
+                  <Keyboard className="h-3.5 w-3.5" />
+                  Shortcuts
+                </h3>
+                <div className="grid grid-cols-2 gap-y-2 gap-x-3 rounded-2xl bg-[var(--theme-surface-soft)] p-3.5 text-[12.5px] text-[var(--theme-ink-body)]">
+                  <span>Command palette</span>
+                  <span className="text-right font-mono font-medium text-[var(--theme-ink)]">⌘K / Ctrl+K</span>
+                  <span>Search items</span>
+                  <span className="text-right font-mono font-medium text-[var(--theme-ink)]">/</span>
+                  <span>Quick add task</span>
+                  <span className="text-right font-mono font-medium text-[var(--theme-ink)]">N</span>
+                  <span>Sync Telegram</span>
+                  <span className="text-right font-mono font-medium text-[var(--theme-ink)]">S</span>
+                </div>
+              </section>
+
+              {/* Local Backup & Reset */}
+              <section className="space-y-2.5 border-t border-[var(--theme-border-subtle)] pt-5">
+                <h3 className="text-[11.5px] font-semibold tracking-wider text-[var(--theme-ink-subtle)] uppercase">
+                  Local Data
+                </h3>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportWorkspace}
+                    className="ui-control ui-btn-tonal inline-flex items-center gap-1.5 px-3.5"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Export JSON Backup
+                  </button>
+
+                  {!confirmClear ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClear(true)}
+                      className="ui-control inline-flex items-center gap-1.5 bg-[var(--theme-surface-soft)] px-3.5 text-[var(--theme-danger-ink)] hover:bg-[var(--theme-danger-bg)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Clear Local Data
+                    </button>
+                  ) : (
+                    <div className="flex w-full items-center justify-between gap-2 rounded-xl bg-[var(--theme-danger-bg)] px-3.5 py-2.5">
+                      <span className="text-[12.5px] font-medium text-[var(--theme-danger-ink)]">
+                        Erase browser data?
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClearWorkspace()
+                            setConfirmClear(false)
+                            onClose()
+                          }}
+                          className="min-h-[32px] rounded-lg bg-[var(--theme-danger-solid)] px-2.5 py-1 text-[12px] font-semibold text-[var(--theme-accent-ink)] hover:bg-[var(--theme-danger-solid-hover)] active:scale-[0.98] transition cursor-pointer"
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClear(false)}
+                          className="min-h-[32px] rounded-lg px-2.5 py-1 text-[12px] font-medium bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] transition cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
             </div>
-          </section>
+          </motion.div>
         </div>
-      </div>
-    </div>
+      )}
+    </AnimatePresence>
   )
 }

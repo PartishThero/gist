@@ -37,7 +37,7 @@ export function QuickAddInput({ timezone, onAddPersonalTodo }: QuickAddInputProp
 
   return (
     <form onSubmit={handleSubmit} className="relative">
-      <div className="flex items-center gap-2.5 min-h-[44px] rounded-xl bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] shadow-[inset_0_1px_3px_var(--theme-shadow-soft)] px-3.5 py-2 focus-within:border-[var(--theme-accent-mid)] focus-within:ring-2 focus-within:ring-[var(--theme-accent-glow)] transition-[border-color,box-shadow] duration-150">
+      <div className="ui-input-shell flex items-center gap-2.5 min-h-[44px] rounded-xl px-3.5 py-2">
         <Plus className="w-4 h-4 text-[var(--theme-ink-muted)] shrink-0" aria-hidden="true" />
         <input
           type="text"
@@ -48,11 +48,11 @@ export function QuickAddInput({ timezone, onAddPersonalTodo }: QuickAddInputProp
           onChange={(e) => setValue(e.target.value)}
           disabled={submitting}
           placeholder="Add a personal todo… (e.g. Print jury boards tomorrow 5pm)"
-          className="w-full flex-1 min-w-0 bg-transparent text-[14px] sm:text-[13.5px] text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] focus:outline-none"
+          className="w-full flex-1 min-w-0 bg-transparent text-[14px] sm:text-[13.5px] text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)]"
         />
 
         {preview?.due_date && (
-          <span className="hidden sm:inline-flex shrink-0 rounded-md bg-[var(--theme-today-bg)] border border-[var(--theme-today-border)] px-2 py-0.5 font-mono text-[12px] tabular-nums text-[var(--theme-today-ink)]">
+          <span className="hidden sm:inline-flex shrink-0 rounded-md bg-[var(--theme-today-bg)] px-2 py-0.5 font-mono text-[12px] tabular-nums text-[var(--theme-today-ink)]">
             {preview.due_date}
             {preview.due_time ? ` ${preview.due_time}` : ''}
           </span>
@@ -63,7 +63,7 @@ export function QuickAddInput({ timezone, onAddPersonalTodo }: QuickAddInputProp
             type="submit"
             aria-label="Add personal todo"
             disabled={!hasText || submitting}
-            className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-[var(--theme-surface-tint)] border border-[var(--theme-border-strong)] px-2.5 py-1 font-mono text-[11.5px] font-medium text-[var(--theme-ink-body)] hover:bg-[var(--theme-chip-active-bg)] hover:text-[var(--theme-ink)] disabled:opacity-50 transition-[background-color,opacity] duration-150 cursor-pointer"
+            className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-[var(--theme-surface-tint)] hover:bg-[var(--theme-chip-active-bg)] px-2.5 py-1 font-mono text-[11.5px] font-medium text-[var(--theme-ink-body)] hover:text-[var(--theme-ink)] active:scale-[0.98] disabled:opacity-45 disabled:pointer-events-none transition-[background-color,color,opacity,transform] duration-150 cursor-pointer"
           >
             <CornerDownLeft className="w-3 h-3" aria-hidden="true" />
             <span className="hidden sm:inline">Enter</span>
