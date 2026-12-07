@@ -144,10 +144,10 @@ export function CommandPalette({
               </button>
             </div>
 
-            <div className="max-h-[70dvh] sm:max-h-[60vh] overflow-y-auto p-2.5 space-y-3">
+                <div className="max-h-[70dvh] sm:max-h-[60vh] overflow-y-auto p-2.5 space-y-3">
               {matchedItems.length > 0 && (
                 <div>
-                  <div className="px-2 py-1 font-mono text-[12px] font-medium text-[var(--theme-ink-muted)]">
+                  <div className="px-2 py-1 text-[12px] font-semibold text-[var(--theme-ink-muted)] tabular-nums">
                     Updates ({matchedItems.length})
                   </div>
                   <div className="space-y-0.5">
@@ -161,10 +161,10 @@ export function CommandPalette({
                         }}
                         className="w-full min-h-[40px] rounded-xl px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-[var(--theme-surface-tint)] transition-colors cursor-pointer"
                       >
-                        <span className="text-[13.5px] font-medium text-[var(--theme-ink)] truncate">
+                        <span className="text-[14px] font-medium text-[var(--theme-ink)] truncate">
                           {it.title}
                         </span>
-                        <span className="shrink-0 font-mono text-[12px] text-[var(--theme-ink-muted)]">
+                        <span className="shrink-0 text-[12px] font-medium text-[var(--theme-ink-muted)]">
                           {it.subject || it.section}
                         </span>
                       </button>
@@ -175,7 +175,7 @@ export function CommandPalette({
 
               {matchedActions.length > 0 && (
                 <div>
-                  <div className="px-2 py-1 font-mono text-[12px] font-medium text-[var(--theme-ink-muted)]">
+                  <div className="px-2 py-1 text-[12px] font-semibold text-[var(--theme-ink-muted)]">
                     Actions
                   </div>
                   <div className="space-y-0.5">

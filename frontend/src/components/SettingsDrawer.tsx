@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Download, Keyboard, Trash2, X } from 'lucide-react'
+import { ChevronDown, Download, Keyboard, Trash2, X } from 'lucide-react'
 import type { LocalWorkspace } from '../lib/localStore'
 
 interface SettingsDrawerProps {
@@ -92,7 +92,7 @@ export function SettingsDrawer({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="flex h-full w-full sm:max-w-md flex-col border-l border-[var(--theme-border)] bg-white shadow-2xl">
+      <div className="flex h-full w-full sm:max-w-md flex-col border-l border-[var(--theme-border)] bg-[var(--theme-surface-overlay)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-[var(--theme-border)] px-5 sm:px-6 py-4">
           <div>
             <h2 className="text-base font-semibold text-[var(--theme-ink)]">Settings</h2>
@@ -102,7 +102,7 @@ export function SettingsDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="rounded-lg p-1.5 text-[var(--theme-ink-muted)] transition hover:bg-[var(--theme-surface-tint)] hover:text-[var(--theme-ink)]"
+            className="rounded-lg p-1.5 text-[var(--theme-ink-muted)] transition hover:bg-[var(--theme-surface-tint)] hover:text-[var(--theme-ink)] cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -131,7 +131,7 @@ export function SettingsDrawer({
               </p>
               <p className="mt-1">
                 Monitored groups:{' '}
-                <strong className="text-[var(--theme-ink)]">
+                <strong className="text-[var(--theme-ink)] tabular-nums">
                   {workspace.groups.filter((g) => g.enabled).length}
                 </strong>
               </p>
@@ -141,7 +141,7 @@ export function SettingsDrawer({
                   onClose()
                   onOpenConnections('telegram')
                 }}
-                className="mt-3 rounded-lg bg-[var(--theme-accent)] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--theme-accent-hover)]"
+                className="mt-3 min-h-[36px] rounded-xl bg-[var(--theme-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--theme-accent-ink)] transition hover:bg-[var(--theme-accent-hover)] cursor-pointer"
               >
                 Manage Connections
               </button>
@@ -161,24 +161,30 @@ export function SettingsDrawer({
               >
                 Planner Timezone
               </label>
-              <select
-                id="settings-timezone-select"
-                value={workspace.timezone}
-                onChange={(e) => onChangeTimezone(e.target.value)}
-                className="w-full rounded-xl border border-[var(--theme-border)] bg-white px-3 py-2 text-xs text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent)]"
-              >
-                {tzChoices.map((tz) => (
-                  <option key={tz} value={tz}>
-                    {tz}
-                  </option>
-                ))}
-              </select>
+              <div className="relative">
+                <select
+                  id="settings-timezone-select"
+                  value={workspace.timezone}
+                  onChange={(e) => onChangeTimezone(e.target.value)}
+                  className="w-full h-[38px] appearance-none rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] pl-3 pr-8 text-xs text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent-mid)] cursor-pointer"
+                >
+                  {tzChoices.map((tz) => (
+                    <option key={tz} value={tz}>
+                      {tz}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  className="w-3.5 h-3.5 text-[var(--theme-ink-muted)] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
+                  aria-hidden="true"
+                />
+              </div>
             </div>
 
-            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--theme-border)] px-3.5 py-2.5">
+            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3.5 py-2.5">
               <div>
                 <p className="text-xs font-medium text-[var(--theme-ink)]">Analog Clock Widget</p>
-                <p className="text-[11px] text-[var(--theme-ink-subtle)]">Show live clock in sidebar</p>
+                <p className="text-xs text-[var(--theme-ink-subtle)]">Show live clock in sidebar</p>
               </div>
               <input
                 type="checkbox"
@@ -195,7 +201,7 @@ export function SettingsDrawer({
               <Keyboard className="h-3.5 w-3.5" />
               Shortcuts
             </h3>
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] p-3 text-[11px] text-[var(--theme-ink-body)]">
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] p-3 text-xs text-[var(--theme-ink-body)]">
               <span>Command palette</span>
               <span className="text-right font-mono font-medium text-[var(--theme-ink)]">⌘K / Ctrl+K</span>
               <span>Search items</span>
@@ -216,7 +222,7 @@ export function SettingsDrawer({
               <button
                 type="button"
                 onClick={handleExportWorkspace}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--theme-border)] bg-white px-3 py-2 text-xs font-semibold text-[var(--theme-ink-body)] transition hover:bg-[var(--theme-surface-tint)]"
+                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 text-xs font-semibold text-[var(--theme-ink-body)] transition hover:bg-[var(--theme-surface-tint)] cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5" />
                 Export JSON Backup
@@ -226,14 +232,14 @@ export function SettingsDrawer({
                 <button
                   type="button"
                   onClick={() => setConfirmClear(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--theme-danger-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 text-xs font-semibold text-[var(--theme-danger-ink)] transition hover:bg-[var(--theme-danger-bg)] cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   Clear Local Data
                 </button>
               ) : (
-                <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2">
-                  <span className="text-xs font-medium text-rose-700">Erase browser data?</span>
+                <div className="flex items-center gap-2 rounded-xl border border-[var(--theme-danger-border)] bg-[var(--theme-danger-bg)] px-3 py-2">
+                  <span className="text-xs font-medium text-[var(--theme-danger-ink)]">Erase browser data?</span>
                   <button
                     type="button"
                     onClick={() => {
@@ -241,14 +247,14 @@ export function SettingsDrawer({
                       setConfirmClear(false)
                       onClose()
                     }}
-                    className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-700"
+                    className="rounded-lg bg-[var(--theme-danger-solid)] px-2.5 py-1 text-xs font-semibold text-[var(--theme-accent-ink)] hover:bg-[var(--theme-danger-solid-hover)] cursor-pointer"
                   >
                     Confirm
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClear(false)}
-                    className="rounded-lg border border-[var(--theme-border)] bg-white px-2 py-1 text-xs font-medium text-[var(--theme-ink-body)]"
+                    className="rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-2 py-1 text-xs font-medium text-[var(--theme-ink-body)] cursor-pointer"
                   >
                     Cancel
                   </button>

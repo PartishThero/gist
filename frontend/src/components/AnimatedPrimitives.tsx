@@ -16,7 +16,7 @@ interface AnimatedRowProps {
 export function AnimatedRow({ children, index, animateOnMount }: AnimatedRowProps) {
   const reduced = useReducedMotion()
   const shouldAnimate = animateOnMount && !reduced
-  const delay = shouldAnimate ? Math.min(index * 0.03, 0.18) : 0
+  const delay = shouldAnimate ? Math.min(index * 0.035, 0.21) : 0
 
   return (
     <motion.div
@@ -24,7 +24,7 @@ export function AnimatedRow({ children, index, animateOnMount }: AnimatedRowProp
       initial={shouldAnimate ? { opacity: 0, y: 6 } : false}
       animate={{ opacity: 1, y: 0 }}
       transition={{
-        duration: shouldAnimate ? 0.2 : 0,
+        duration: shouldAnimate ? 0.22 : 0,
         delay,
         ease: EASE_OUT_EXPO,
       }}
@@ -76,5 +76,5 @@ export function CountUp({ value, className = '' }: CountUpProps) {
     return () => cancelAnimationFrame(rafId)
   }, [value, reduced])
 
-  return <span className={className}>{display}</span>
+  return <span className={`tabular-nums ${className}`}>{display}</span>
 }

@@ -77,13 +77,15 @@ export function MiniCalendarCard({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between px-0.5">
-        <span className="text-[13px] font-semibold text-[var(--theme-ink-strong)]">{monthName}</span>
+        <span className="text-[13.5px] font-semibold text-[var(--theme-ink-strong)] tabular-nums">
+          {monthName}
+        </span>
         <div className="flex items-center gap-1">
           {selectedDate && (
             <button
               type="button"
               onClick={() => onSelectDate(null)}
-              className="mr-1 min-h-[28px] text-[12px] font-medium text-[var(--theme-ink-body)] hover:text-[var(--theme-ink)] px-2 py-0.5 rounded-md bg-[var(--theme-surface-tint-hover)] transition-colors cursor-pointer"
+              className="mr-1 min-h-[28px] text-[12px] font-medium text-[var(--theme-ink-body)] hover:text-[var(--theme-ink)] px-2 py-0.5 rounded-md bg-[var(--theme-surface-tint)] hover:bg-[var(--theme-surface-tint-hover)] transition-colors cursor-pointer"
             >
               Clear
             </button>
@@ -92,7 +94,7 @@ export function MiniCalendarCard({
             type="button"
             aria-label="Previous month"
             onClick={() => setViewDate(new Date(year, month - 1, 1))}
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--theme-ink-muted)] hover:text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint-hover)] active:scale-95 transition-[background-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-[var(--theme-accent)] cursor-pointer"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--theme-ink-muted)] hover:text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)] active:scale-95 transition-[background-color,transform] duration-150 cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -100,7 +102,7 @@ export function MiniCalendarCard({
             type="button"
             aria-label="Next month"
             onClick={() => setViewDate(new Date(year, month + 1, 1))}
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--theme-ink-muted)] hover:text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint-hover)] active:scale-95 transition-[background-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-[var(--theme-accent)] cursor-pointer"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--theme-ink-muted)] hover:text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)] active:scale-95 transition-[background-color,transform] duration-150 cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -124,18 +126,21 @@ export function MiniCalendarCard({
             const hasEvents = Boolean(meta && meta.count > 0)
 
             let cellClasses =
-              'relative h-9 sm:h-8 w-full rounded-lg text-[12.5px] font-medium flex items-center justify-center transition-[background-color,color,border-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent-ring)] focus-visible:ring-offset-2 cursor-pointer active:scale-95 '
+              'relative h-9 sm:h-8 w-full rounded-lg text-[12.5px] font-medium tabular-nums flex items-center justify-center transition-[background-color,color,box-shadow,transform] duration-150 cursor-pointer active:scale-95 '
 
-            if (isSelected || (isToday && !selectedDate)) {
-              cellClasses += 'bg-[var(--theme-accent)] text-white font-semibold shadow-xs'
-            } else if (isToday && selectedDate) {
-              cellClasses += 'bg-[var(--theme-surface-tint-hover)] text-[var(--theme-ink)] font-semibold hover:bg-[var(--theme-surface-tint-hover)]'
+            if (isToday) {
+              cellClasses +=
+                'bg-[var(--theme-accent)] text-[var(--theme-accent-ink)] font-semibold shadow-xs'
+              if (isSelected) {
+                cellClasses += ' ring-2 ring-[var(--theme-accent-ring)] ring-offset-2 ring-offset-[var(--theme-panel-solid)]'
+              }
+            } else if (isSelected) {
+              cellClasses +=
+                'ring-2 ring-[var(--theme-accent)] text-[var(--theme-ink)] font-semibold bg-transparent'
             } else if (!cell.currentMonth) {
               cellClasses += 'text-[var(--theme-ink-faint)] hover:bg-[var(--theme-surface-soft)]'
-            } else if (hasEvents) {
-              cellClasses += 'bg-[var(--theme-surface-tint)] text-[var(--theme-ink)] font-semibold hover:bg-[var(--theme-surface-tint-hover)]'
             } else {
-              cellClasses += 'text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)]'
+              cellClasses += 'text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-soft)]'
             }
 
             const dotTooltip = hasEvents
@@ -148,6 +153,7 @@ export function MiniCalendarCard({
               <button
                 key={cell.iso}
                 type="button"
+                aria-current={isToday ? 'date' : undefined}
                 aria-label={`${cell.iso}${hasEvents ? `, ${meta.count} due` : ''}`}
                 aria-pressed={isSelected}
                 onClick={() => onSelectDate(isSelected ? null : cell.iso)}
@@ -159,7 +165,11 @@ export function MiniCalendarCard({
                   <span
                     title={dotTooltip}
                     className={`absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full ${
-                      meta.has_urgent ? 'bg-[#D97706]' : 'bg-[var(--theme-accent-bright)]'
+                      isToday
+                        ? 'bg-[var(--theme-accent-ink)]'
+                        : meta.has_urgent
+                          ? 'bg-[var(--theme-warning-accent)]'
+                          : 'bg-[var(--theme-accent-bright)]'
                     }`}
                   />
                 )}
@@ -181,7 +191,9 @@ export function MiniCalendarCard({
             <CalendarX className="w-3.5 h-3.5 text-[var(--theme-ink-muted)]" />
             No date / FYI
           </span>
-          <span className="font-mono text-[12px] text-[var(--theme-ink-muted)]">{undatedCount}</span>
+          <span className="font-mono text-[12px] tabular-nums text-[var(--theme-ink-muted)]">
+            {undatedCount}
+          </span>
         </button>
       </div>
     </div>

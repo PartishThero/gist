@@ -13,58 +13,161 @@
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
   /* ==========================================================================
-     THEME PALETTE (:root) — Olive / Moss Green (#354C2B .. #C3CA92)
+     THEME PALETTE (:root) — Olive / Moss Identity (WCAG AA >= 4.5:1 Verified)
      ========================================================================== */
-  --theme-accent: #354C2B;                /* Primary buttons, active tab, checkbox, today pill */
-  --theme-accent-hover: #4E653D;          /* Button hover & dark accent text */
-  --theme-accent-mid: #697E50;            /* Active borders, links, highlight icons */
-  --theme-accent-bright: #859864;         /* Calendar scheduled dot */
-  --theme-accent-light: #A4B17B;          /* Clock second hand & live accents */
-  --theme-accent-ring: rgba(53, 76, 43, 0.45);
-  --theme-accent-glow: rgba(78, 101, 61, 0.22);
-  --theme-backdrop-scrim: rgba(38, 56, 30, 0.40);
+  --theme-accent: #354C2B;                 /* Solid forest moss: active tabs, CTA, today pill */
+  --theme-accent-hover: #4E653D;           /* Deep olive hover */
+  --theme-accent-ink: #FFFFFF;             /* Text on solid --theme-accent */
+  --theme-accent-mid: #4A613B;             /* AA-compliant links, active border, pinned accent */
+  --theme-accent-bright: #5B7449;          /* Scheduled date dots & indicator accents */
+  --theme-accent-light: #A4B17B;           /* Clock second hand & subtle dot highlights */
+  --theme-accent-ring: rgba(53, 76, 43, 0.55);
+  --theme-accent-glow: rgba(78, 101, 61, 0.20);
+  --theme-backdrop-scrim: rgba(30, 43, 24, 0.42);
 
-  /* Ink / Text Hierarchy */
-  --theme-ink: #25361E;                   /* Headings & primary text */
-  --theme-ink-strong: #354C2B;            /* Group titles & strong labels */
-  --theme-ink-body: #4E653D;              /* Body copy & default button text */
-  --theme-ink-muted: #697E50;             /* Secondary labels, meta & icons */
-  --theme-ink-subtle: #75895D;            /* Placeholders & helper copy */
-  --theme-ink-faint: #859864;             /* Adjacent month dates & subtle dividers */
+  /* Ink / Text Hierarchy (>= 4.5:1 on card, soft, and tint surfaces) */
+  --theme-ink: #1E2B18;                    /* Primary headings & row titles (14.5:1) */
+  --theme-ink-strong: #2A3C22;             /* Strong section labels (11.6:1) */
+  --theme-ink-body: #354C2B;               /* Body copy & control labels (9.2:1) */
+  --theme-ink-muted: #465D39;              /* Group chips, timestamps, icons (7.1:1) */
+  --theme-ink-subtle: #4B623E;             /* Input placeholders & helper hints (6.5:1) */
+  --theme-ink-faint: #7A8C66;              /* Decorative only: adjacent-month dates & minor ticks */
 
-  /* Page Background & Glass Surfaces */
+  /* Canvas & Glass Surfaces */
   --theme-bg-glow: #F2F4E3;
   --theme-bg-start: #E6EAD0;
   --theme-bg-mid: #D5DCAC;
   --theme-bg-end: #C3CA92;
-  --theme-shell-bg: rgba(235, 239, 212, 0.72);
-  --theme-shell-border: rgba(195, 202, 146, 0.55);
-  --theme-panel-bg: rgba(252, 253, 246, 0.86);
-  --theme-panel-border: rgba(164, 177, 123, 0.45);
-  --theme-card-bg: rgba(255, 255, 250, 0.94);
-  --theme-card-border: rgba(164, 177, 123, 0.50);
-  --theme-shadow-color: rgba(53, 76, 43, 0.10);
-  --theme-shadow-soft: rgba(53, 76, 43, 0.05);
+  --theme-shell-bg: rgba(235, 239, 212, 0.68);
+  --theme-panel-bg: rgba(252, 253, 247, 0.90);
+  --theme-panel-solid: #FAFBF3;
+  --theme-panel-border: rgba(133, 152, 100, 0.45);
+  --theme-card-bg: rgba(255, 255, 250, 0.96);
+  --theme-card-border: rgba(164, 177, 123, 0.55);
 
-  /* Surface Tints & Chips */
-  --theme-surface-soft: #F6F8EC;
-  --theme-surface-tint: #ECEFD9;
-  --theme-surface-tint-hover: #DFE4C1;
-  --theme-chip-active-bg: #D8DFB4;
+  /* Interactive & Semantic Elevated Surfaces */
+  --theme-surface-elevated: #FFFFFF;
+  --theme-surface-elevated-muted: rgba(255, 255, 252, 0.72);
+  --theme-surface-overlay: rgba(255, 255, 252, 0.98);
+  --theme-surface-soft: #F4F6E8;
+  --theme-surface-tint: #E9ECD6;
+  --theme-surface-tint-hover: #DDE2C2;
+  --theme-chip-active-bg: #DDE2C2;
   --theme-badge-bg: #EFF2DF;
   --theme-badge-border: #A4B17B;
-  --theme-hatch-bg: rgba(242, 245, 226, 0.96);
-  --theme-hatch-line: rgba(78, 101, 61, 0.06);
+  --theme-done-surface: #F1F3E6;
+  --theme-done-border: #D4DAB8;
+  --theme-hatch-bg: #EFF2E0;
+  --theme-hatch-line: rgba(53, 76, 43, 0.055);
 
-  /* Borders & Scrollbar */
+  /* Semantic Status: Today (Olive), Overdue/Urgent (Terracotta), Error (Crimson) */
+  --theme-today-bg: #E7ECCD;
+  --theme-today-border: #A4B17B;
+  --theme-today-ink: #2C4024;
+  --theme-warning-bg: #FCEEE4;
+  --theme-warning-bg-hover: #F7DFCE;
+  --theme-warning-border: #D98A5F;
+  --theme-warning-accent: #B4532A;
+  --theme-warning-ink: #8E3714;
+  --theme-danger-bg: #FEF2F2;
+  --theme-danger-border: #FECACA;
+  --theme-danger-ink: #9E2020;
+  --theme-danger-solid: #B91C1C;
+  --theme-danger-solid-hover: #991B1B;
+
+  /* Borders, Shadows & Scrollbars */
   --theme-border: #C3CA92;
-  --theme-border-strong: #A4B17B;
+  --theme-border-strong: #9DAE72;
   --theme-border-subtle: #DDE2BE;
+  --theme-shadow-color: rgba(53, 76, 43, 0.09);
+  --theme-shadow-soft: rgba(53, 76, 43, 0.045);
+  --theme-row-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 2px rgba(53, 76, 43, 0.04);
+  --theme-row-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 6px 16px rgba(53, 76, 43, 0.09);
+  --theme-panel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 2px 6px rgba(53, 76, 43, 0.05), 0 14px 36px rgba(53, 76, 43, 0.08);
   --theme-scroll-thumb: #A4B17B;
   --theme-scroll-hover: #859864;
 }
 
-html,
+@media (prefers-color-scheme: dark) {
+  :root {
+    --theme-accent: #4E653D;
+    --theme-accent-hover: #597246;
+    --theme-accent-ink: #F4F6EC;
+    --theme-accent-mid: #C3CA92;
+    --theme-accent-bright: #A4B17B;
+    --theme-accent-light: #C3CA92;
+    --theme-accent-ring: rgba(195, 202, 146, 0.65);
+    --theme-accent-glow: rgba(164, 177, 123, 0.25);
+    --theme-backdrop-scrim: rgba(7, 12, 6, 0.68);
+
+    /* Off-white & soft sage text hierarchy (>= 4.5:1 on deep forest green) */
+    --theme-ink: #F2F4EA;
+    --theme-ink-strong: #E5EAD7;
+    --theme-ink-body: #D3DBC0;
+    --theme-ink-muted: #B8C39C;
+    --theme-ink-subtle: #AEBA92;
+    --theme-ink-faint: #6F7E5B;
+
+    /* Deep Forest Green Surfaces */
+    --theme-bg-glow: #1B2916;
+    --theme-bg-start: #111A0E;
+    --theme-bg-mid: #152112;
+    --theme-bg-end: #0E160B;
+    --theme-shell-bg: rgba(17, 26, 14, 0.85);
+    --theme-panel-bg: rgba(24, 36, 20, 0.92);
+    --theme-panel-solid: #192515;
+    --theme-panel-border: rgba(133, 152, 100, 0.28);
+    --theme-card-bg: rgba(30, 44, 25, 0.94);
+    --theme-card-border: rgba(133, 152, 100, 0.26);
+
+    --theme-surface-elevated: #21301C;
+    --theme-surface-elevated-muted: rgba(27, 40, 22, 0.72);
+    --theme-surface-overlay: rgba(26, 39, 21, 0.98);
+    --theme-surface-soft: #1B2816;
+    --theme-surface-tint: #283921;
+    --theme-surface-tint-hover: #324729;
+    --theme-chip-active-bg: #364B2C;
+    --theme-badge-bg: #273820;
+    --theme-badge-border: #697E50;
+    --theme-done-surface: #182314;
+    --theme-done-border: #2B3B24;
+    --theme-hatch-bg: #23331D;
+    --theme-hatch-line: rgba(195, 202, 146, 0.07);
+
+    /* Semantic Status Dark Mode */
+    --theme-today-bg: #2B3B22;
+    --theme-today-border: #697E50;
+    --theme-today-ink: #E4EAD1;
+    --theme-warning-bg: #342119;
+    --theme-warning-bg-hover: #42291E;
+    --theme-warning-border: #8B4E33;
+    --theme-warning-accent: #E2875A;
+    --theme-warning-ink: #F6C6A8;
+    --theme-danger-bg: #351819;
+    --theme-danger-border: #7A2E31;
+    --theme-danger-ink: #FECACA;
+    --theme-danger-solid: #B91C1C;
+    --theme-danger-solid-hover: #991B1B;
+
+    --theme-border: #3B4F31;
+    --theme-border-strong: #536B44;
+    --theme-border-subtle: #2D3E25;
+    --theme-shadow-color: rgba(0, 0, 0, 0.36);
+    --theme-shadow-soft: rgba(0, 0, 0, 0.22);
+    --theme-row-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 2px rgba(0, 0, 0, 0.25);
+    --theme-row-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 6px 18px rgba(0, 0, 0, 0.38);
+    --theme-panel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 4px 14px rgba(0, 0, 0, 0.32), 0 18px 40px rgba(0, 0, 0, 0.36);
+    --theme-scroll-thumb: #4E653D;
+    --theme-scroll-hover: #859864;
+  }
+}
+
+html {
+  background-color: var(--theme-bg-start);
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
 body {
   max-width: 100%;
   overflow-x: hidden;
@@ -79,9 +182,25 @@ body {
   -webkit-tap-highlight-color: var(--theme-accent-glow);
 }
 
+/* Global visible focus ring across all interactive elements */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--theme-accent-ring);
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
 .app-viewport {
   padding: 0;
   width: 100%;
+  min-height: 100dvh;
 }
 
 .app-shell-grid {
@@ -107,10 +226,7 @@ body {
 .glass-panel {
   background: var(--theme-panel-bg);
   border: 1px solid var(--theme-panel-border);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    0 1px 2px var(--theme-shadow-soft),
-    0 12px 32px var(--theme-shadow-color);
+  box-shadow: var(--theme-panel-shadow);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
@@ -119,12 +235,37 @@ body {
   background: var(--theme-card-bg);
   border: 1px solid var(--theme-card-border);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
     0 1px 2px var(--theme-shadow-soft),
     0 10px 24px var(--theme-shadow-soft);
 }
 
-/* Fine diagonal hatch strictly for pinned, selected, or dragged rows (never for urgency) */
+/* Smooth hover lift for rows */
+.row-card {
+  box-shadow: var(--theme-row-shadow);
+  transition:
+    transform 180ms var(--ease-out-expo),
+    box-shadow 180ms var(--ease-out-expo),
+    border-color 180ms var(--ease-out-expo),
+    background-color 180ms var(--ease-out-expo),
+    opacity 180ms var(--ease-out-expo);
+}
+.row-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--theme-row-shadow-hover);
+}
+
+/* Urgent row inset accent without shifting horizontal alignment */
+.row-card.row-urgent-accent,
+.row-urgent-accent {
+  box-shadow: inset 4px 0 0 var(--theme-warning-accent), var(--theme-row-shadow);
+}
+.row-card.row-urgent-accent:hover,
+.row-urgent-accent:hover {
+  box-shadow: inset 4px 0 0 var(--theme-warning-accent), var(--theme-row-shadow-hover);
+}
+
+/* Fine diagonal hatch strictly for pinned, selected, or dragged rows */
 .hatch-surface {
   background-color: var(--theme-hatch-bg);
   background-image: repeating-linear-gradient(
@@ -134,6 +275,24 @@ body {
     transparent 1px,
     transparent 6px
   );
+}
+
+/* Sticky section headers inside scroll feed */
+.sticky-section-header {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  background: linear-gradient(180deg, var(--theme-panel-solid) 78%, transparent 100%);
+  padding-top: 4px;
+  padding-bottom: 6px;
+}
+.sticky-section-header-amber {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--theme-warning-bg) 55%, var(--theme-panel-solid)) 80%,
+    transparent 100%
+  );
+  border-radius: 10px 10px 0 0;
 }
 
 /* Tablets & large phones (640px - 899px): pair Today/Clock & Calendar side-by-side */
@@ -146,7 +305,7 @@ body {
   }
 }
 
-/* Desktop & tall tablet landscape (>= 900px wide & >= 580px tall): edge-to-edge full height with independent pane scroll */
+/* Desktop & tall tablet landscape (>= 900px wide & >= 580px tall): edge-to-edge full height */
 @media (min-width: 900px) and (min-height: 580px) {
   html,
   body,
@@ -222,7 +381,7 @@ body {
   }
 
   .glass-panel {
-    border-radius: 16px;
+    border-radius: 18px;
     padding: 12px;
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
@@ -265,19 +424,30 @@ body {
 @media (prefers-reduced-transparency: reduce) {
   .glass-shell {
     background: var(--theme-surface-soft);
-    border-color: var(--theme-border);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
   .glass-panel {
-    background: var(--theme-surface-soft);
+    background: var(--theme-panel-solid);
     border-color: var(--theme-border);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
   .glass-card {
-    background: #ffffff;
+    background: var(--theme-surface-elevated);
     border-color: var(--theme-border);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+  .row-card:hover {
+    transform: none;
   }
 }
 

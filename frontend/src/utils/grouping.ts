@@ -153,6 +153,27 @@ export function formatDueChip(
   return timeStr ? `${dateLabel} ${timeStr}` : dateLabel
 }
 
+const SUBJECT_DOT_VARS = [
+  'var(--theme-accent)',
+  'var(--theme-accent-hover)',
+  'var(--theme-accent-mid)',
+  'var(--theme-accent-bright)',
+  'var(--theme-warning-accent)',
+  'var(--theme-ink-muted)',
+]
+
+/**
+ * Deterministic theme dot color per subject for dot + label category display.
+ */
+export function getSubjectDotColor(subject: string | null): string {
+  if (!subject) return 'var(--theme-ink-muted)'
+  let hash = 0
+  for (let i = 0; i < subject.length; i++) {
+    hash = (hash * 31 + subject.charCodeAt(i)) >>> 0
+  }
+  return SUBJECT_DOT_VARS[hash % SUBJECT_DOT_VARS.length]
+}
+
 const SUBJECT_PALETTES = [
   'bg-[var(--theme-badge-bg)] border-[var(--theme-badge-border)] text-[var(--theme-accent-hover)]',
   'bg-[var(--theme-surface-tint)] border-[var(--theme-border)] text-[var(--theme-ink-body)]',

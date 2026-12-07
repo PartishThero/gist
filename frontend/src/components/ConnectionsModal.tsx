@@ -443,7 +443,7 @@ export function ConnectionsModal({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="flex max-h-[92dvh] sm:max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-[var(--theme-border)] bg-white shadow-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0">
+      <div className="flex max-h-[92dvh] sm:max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-[var(--theme-border)] bg-[var(--theme-surface-overlay)] shadow-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0">
         {/* Modal header */}
         <div className="flex items-start justify-between border-b border-[var(--theme-border)] px-5 sm:px-6 py-4">
           <div>
@@ -469,7 +469,7 @@ export function ConnectionsModal({
             onClick={() => setTab('telegram')}
             className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               tab === 'telegram'
-                ? 'bg-[var(--theme-accent)] text-white shadow-sm'
+                ? 'bg-[var(--theme-accent)] text-[var(--theme-accent-ink)] shadow-sm'
                 : 'text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint-hover)] hover:text-[var(--theme-ink)]'
             }`}
           >
@@ -484,7 +484,7 @@ export function ConnectionsModal({
             onClick={() => setTab('gemini')}
             className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               tab === 'gemini'
-                ? 'bg-[var(--theme-accent)] text-white shadow-sm'
+                ? 'bg-[var(--theme-accent)] text-[var(--theme-accent-ink)] shadow-sm'
                 : 'text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint-hover)] hover:text-[var(--theme-ink)]'
             }`}
           >
@@ -499,7 +499,7 @@ export function ConnectionsModal({
             onClick={() => setTab('groups')}
             className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               tab === 'groups'
-                ? 'bg-[var(--theme-accent)] text-white shadow-sm'
+                ? 'bg-[var(--theme-accent)] text-[var(--theme-accent-ink)] shadow-sm'
                 : 'text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint-hover)] hover:text-[var(--theme-ink)]'
             }`}
           >
@@ -529,7 +529,7 @@ export function ConnectionsModal({
                   <button
                     type="button"
                     onClick={handleDisconnectTelegram}
-                    className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-medium text-rose-600 transition hover:bg-rose-50"
+                    className="rounded-lg border border-[var(--theme-danger-border)] bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--theme-danger-ink)] transition hover:bg-[var(--theme-danger-bg)]"
                   >
                     Disconnect Telegram
                   </button>
@@ -537,7 +537,7 @@ export function ConnectionsModal({
               </div>
 
               {tgErr && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
+                <div className="rounded-xl border border-[var(--theme-danger-border)] bg-[var(--theme-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--theme-danger-ink)]">
                   {tgErr}
                 </div>
               )}
@@ -560,7 +560,7 @@ export function ConnectionsModal({
                         value={apiId}
                         onChange={(e) => setApiId(e.target.value)}
                         placeholder="e.g. 12345678"
-                        className="w-full rounded-xl border border-[var(--theme-border)] px-3 py-2 text-sm text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent)]"
+                        className="min-h-[38px] w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 text-sm text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
                       />
                     </div>
                     <div>
@@ -572,7 +572,7 @@ export function ConnectionsModal({
                         value={apiHash}
                         onChange={(e) => setApiHash(e.target.value)}
                         placeholder="32-char hex string"
-                        className="w-full rounded-xl border border-[var(--theme-border)] px-3 py-2 text-sm text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent)]"
+                        className="min-h-[38px] w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 text-sm text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
                       />
                     </div>
                   </div>
@@ -587,7 +587,7 @@ export function ConnectionsModal({
                       placeholder="+91 98765 43210"
                       className="w-full rounded-xl border border-[var(--theme-border)] px-3 py-2 text-sm text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent)]"
                     />
-                    <p className="mt-1 text-[11px] text-[var(--theme-ink-subtle)]">
+                    <p className="mt-1 text-xs text-[var(--theme-ink-subtle)]">
                       Get API ID &amp; Hash free at my.telegram.org &rarr; API development tools.
                     </p>
                   </div>
@@ -595,7 +595,7 @@ export function ConnectionsModal({
                     <button
                       type="submit"
                       disabled={tgBusy}
-                      className="inline-flex items-center gap-2 rounded-xl bg-[var(--theme-accent)] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[var(--theme-accent-hover)] disabled:opacity-50"
+                      className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-[var(--theme-accent)] px-4 py-2 text-xs font-semibold text-[var(--theme-accent-ink)] transition hover:bg-[var(--theme-accent-hover)] disabled:opacity-50"
                     >
                       {tgBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                       Send Telegram Code
@@ -622,7 +622,7 @@ export function ConnectionsModal({
                         onChange={(e) => setCode(e.target.value)}
                         placeholder="12345"
                         autoFocus
-                        className="w-full rounded-xl border border-[var(--theme-border)] px-3 py-2 text-sm text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent)]"
+                        className="min-h-[38px] w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 text-sm text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
                       />
                     </div>
                   ) : (
@@ -636,7 +636,7 @@ export function ConnectionsModal({
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Enter 2FA password"
                         autoFocus
-                        className="w-full rounded-xl border border-[var(--theme-border)] px-3 py-2 text-sm text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent)]"
+                        className="min-h-[38px] w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 text-sm text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
                       />
                     </div>
                   )}
@@ -644,7 +644,7 @@ export function ConnectionsModal({
                     <button
                       type="submit"
                       disabled={tgBusy}
-                      className="inline-flex items-center gap-2 rounded-xl bg-[var(--theme-accent)] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[var(--theme-accent-hover)] disabled:opacity-50"
+                      className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-[var(--theme-accent)] px-4 py-2 text-xs font-semibold text-[var(--theme-accent-ink)] transition hover:bg-[var(--theme-accent-hover)] disabled:opacity-50"
                     >
                       {tgBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                       {tgStep === 'awaiting_password' ? 'Verify 2FA Password' : 'Verify Code'}
@@ -676,18 +676,18 @@ export function ConnectionsModal({
                     value={manualDisplayName}
                     onChange={(e) => setManualDisplayName(e.target.value)}
                     placeholder="Display name (optional)"
-                    className="w-full rounded-xl border border-[var(--theme-border)] bg-white px-3 py-2 text-xs text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent)]"
+                    className="min-h-[38px] w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 text-xs text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
                   />
                   <textarea
                     rows={3}
                     value={manualSessionString}
                     onChange={(e) => setManualSessionString(e.target.value)}
                     placeholder="Paste your Telethon StringSession..."
-                    className="w-full rounded-xl border border-[var(--theme-border)] bg-white px-3 py-2 font-mono text-xs text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent)]"
+                    className="w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 font-mono text-xs text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
                   />
                   <button
                     type="submit"
-                    className="rounded-xl bg-[var(--theme-accent)] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[var(--theme-accent-hover)]"
+                    className="min-h-[36px] rounded-xl bg-[var(--theme-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--theme-accent-ink)] hover:bg-[var(--theme-accent-hover)]"
                   >
                     Save Session
                   </button>
@@ -713,7 +713,7 @@ export function ConnectionsModal({
                   <button
                     type="button"
                     onClick={handleClearGeminiKey}
-                    className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-medium text-rose-600 transition hover:bg-rose-50"
+                    className="rounded-lg border border-[var(--theme-danger-border)] bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--theme-danger-ink)] transition hover:bg-[var(--theme-danger-bg)]"
                   >
                     Clear Key
                   </button>
@@ -721,7 +721,7 @@ export function ConnectionsModal({
               </div>
 
               {geminiErr && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
+                <div className="rounded-xl border border-[var(--theme-danger-border)] bg-[var(--theme-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--theme-danger-ink)]">
                   {geminiErr}
                 </div>
               )}
@@ -743,13 +743,13 @@ export function ConnectionsModal({
                     placeholder="AIzaSy..."
                     className="w-full rounded-xl border border-[var(--theme-border)] px-3 py-2 text-sm text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent)]"
                   />
-                  <p className="mt-1 text-[11px] text-[var(--theme-ink-subtle)]">
+                  <p className="mt-1 text-xs text-[var(--theme-ink-subtle)]">
                     Create a free key in Google AI Studio (aistudio.google.com/app/apikey).
                   </p>
                 </div>
                 <button
                   type="submit"
-                  className="rounded-xl bg-[var(--theme-accent)] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[var(--theme-accent-hover)]"
+                  className="min-h-[38px] rounded-xl bg-[var(--theme-accent)] px-4 py-2 text-xs font-semibold text-[var(--theme-accent-ink)] transition hover:bg-[var(--theme-accent-hover)]"
                 >
                   Save Gemini Key
                 </button>
@@ -772,7 +772,7 @@ export function ConnectionsModal({
                   type="button"
                   onClick={handleLoadDialogs}
                   disabled={dialogsLoading}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--theme-border)] bg-white px-3 py-2 text-xs font-semibold text-[var(--theme-ink)] transition hover:bg-[var(--theme-surface-tint)] disabled:opacity-50"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 text-xs font-semibold text-[var(--theme-ink)] transition hover:bg-[var(--theme-surface-tint)] disabled:opacity-50"
                 >
                   {dialogsLoading ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -784,7 +784,7 @@ export function ConnectionsModal({
               </div>
 
               {groupsErr && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
+                <div className="rounded-xl border border-[var(--theme-danger-border)] bg-[var(--theme-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--theme-danger-ink)]">
                   {groupsErr}
                 </div>
               )}
@@ -807,21 +807,21 @@ export function ConnectionsModal({
                       return (
                         <div
                           key={chatId}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-[var(--theme-border)] bg-white px-3 py-2"
+                          className="flex items-center justify-between gap-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2"
                         >
                           <button
                             type="button"
                             onClick={() => toggleChat(chatId, title)}
                             className="flex flex-1 items-center gap-2.5 text-left"
                           >
-                            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-[var(--theme-accent)] bg-[var(--theme-accent)] text-white">
+                            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-[var(--theme-accent)] bg-[var(--theme-accent)] text-[var(--theme-accent-ink)]">
                               <Check className="h-3 w-3" />
                             </span>
                             <div className="min-w-0">
                               <p className="truncate text-xs font-semibold text-[var(--theme-ink)]">
                                 {title}
                               </p>
-                              <p className="truncate font-mono text-[10px] text-[var(--theme-ink-subtle)]">
+                              <p className="truncate font-mono text-[11px] text-[var(--theme-ink-subtle)]">
                                 {chatId}
                                 {saved ? ` · ${saved.item_count} item(s)` : ''}
                               </p>
@@ -831,7 +831,8 @@ export function ConnectionsModal({
                             type="button"
                             onClick={() => handleRemoveSavedGroup(chatId)}
                             title="Remove group"
-                            className="rounded p-1 text-[var(--theme-ink-faint)] hover:bg-rose-50 hover:text-rose-600"
+                            aria-label={`Remove group ${title}`}
+                            className="rounded p-1 text-[var(--theme-ink-muted)] hover:bg-[var(--theme-danger-bg)] hover:text-[var(--theme-danger-ink)]"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -848,16 +849,16 @@ export function ConnectionsModal({
                           onClick={() => toggleChat(d.chat_id, d.title)}
                           className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition ${
                             checked
-                              ? 'border-[var(--theme-accent)] bg-white shadow-xs'
-                              : 'border-[var(--theme-border)] bg-white/85 hover:bg-white'
+                              ? 'border-[var(--theme-accent)] bg-[var(--theme-surface-elevated)] shadow-xs'
+                              : 'border-[var(--theme-border)] bg-[var(--theme-surface-elevated-muted)] hover:bg-[var(--theme-surface-elevated)]'
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
                             <span
                               className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                                 checked
-                                  ? 'border-[var(--theme-accent)] bg-[var(--theme-accent)] text-white'
-                                  : 'border-[var(--theme-border-strong)] bg-white'
+                                  ? 'border-[var(--theme-accent)] bg-[var(--theme-accent)] text-[var(--theme-accent-ink)]'
+                                  : 'border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)]'
                               }`}
                             >
                               {checked && <Check className="h-3 w-3" />}
@@ -866,7 +867,7 @@ export function ConnectionsModal({
                               <p className="truncate text-xs font-semibold text-[var(--theme-ink)]">
                                 {d.title}
                               </p>
-                              <p className="truncate text-[10px] text-[var(--theme-ink-subtle)]">
+                              <p className="truncate text-[11px] text-[var(--theme-ink-subtle)]">
                                 {d.username
                                   ? d.username.startsWith('@')
                                     ? d.username
@@ -877,7 +878,7 @@ export function ConnectionsModal({
                             </div>
                           </div>
                           {d.unread_count > 0 && (
-                            <span className="shrink-0 rounded-full bg-[var(--theme-surface-tint)] px-2 py-0.5 text-[10px] font-medium text-[var(--theme-ink-body)]">
+                            <span className="shrink-0 tabular-nums rounded-full bg-[var(--theme-surface-tint)] px-2 py-0.5 text-[11px] font-medium text-[var(--theme-ink-body)]">
                               {d.unread_count} unread
                             </span>
                           )}
@@ -898,18 +899,18 @@ export function ConnectionsModal({
                   value={manualChatId}
                   onChange={(e) => setManualChatId(e.target.value)}
                   placeholder="@group_username or -1001234567890"
-                  className="flex-1 rounded-xl border border-[var(--theme-border)] bg-white px-3 py-1.5 text-xs text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent)]"
+                  className="min-h-[38px] flex-1 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-xs text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
                 />
                 <input
                   type="text"
                   value={manualTitle}
                   onChange={(e) => setManualTitle(e.target.value)}
                   placeholder="Label (optional)"
-                  className="sm:w-40 rounded-xl border border-[var(--theme-border)] bg-white px-3 py-1.5 text-xs text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent)]"
+                  className="min-h-[38px] sm:w-40 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-xs text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
                 />
                 <button
                   type="submit"
-                  className="inline-flex items-center justify-center gap-1 rounded-xl border border-[var(--theme-border-strong)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)]"
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-xs font-semibold text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)]"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Add
@@ -921,7 +922,7 @@ export function ConnectionsModal({
                   type="button"
                   disabled={groupsSaving}
                   onClick={() => void handleSaveGroups(false)}
-                  className="rounded-xl border border-[var(--theme-border)] bg-white px-4 py-2 text-xs font-semibold text-[var(--theme-ink-body)] transition hover:bg-[var(--theme-surface-tint)] disabled:opacity-50"
+                  className="min-h-[38px] rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-4 py-2 text-xs font-semibold text-[var(--theme-ink-body)] transition hover:bg-[var(--theme-surface-tint)] disabled:opacity-50"
                 >
                   Save Groups
                 </button>
@@ -929,7 +930,7 @@ export function ConnectionsModal({
                   type="button"
                   disabled={groupsSaving}
                   onClick={() => void handleSaveGroups(true)}
-                  className="rounded-xl bg-[var(--theme-accent)] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[var(--theme-accent-hover)] disabled:opacity-50"
+                  className="min-h-[38px] rounded-xl bg-[var(--theme-accent)] px-4 py-2 text-xs font-semibold text-[var(--theme-accent-ink)] transition hover:bg-[var(--theme-accent-hover)] disabled:opacity-50"
                 >
                   Save &amp; Sync Now
                 </button>
