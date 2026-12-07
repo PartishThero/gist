@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-try:
-    from backend.app.main import app
-except ModuleNotFoundError:
-    from app.main import app  # type: ignore[no-redef]
+from app.main import create_app
 
-__all__ = ["app"]
+app = create_app()
