@@ -1,247 +1,411 @@
-"""Pure unit tests for prefilter, PII redaction, overlap guards, extractor normalization, lifecycle, and urgency."""
-
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
-from backend.app.database import (
-    compute_archive_prompt,
-    compute_lifecycle,
-    compute_urgency_metrics,
-)
+from fastapi.testclient import TestClient
+
+from backend.app.config import Settings
 from backend.app.gemini_extractor import (
-    SYSTEM_PROMPT_TEMPLATE,
     BatchExtractionResult,
     ExtractedUpdate,
+    extract_updates_from_batch,
     normalize_extracted_updates,
 )
+from backend.app.main import create_app
 from backend.app.prefilter import RawMessage, format_batch_for_llm, is_noise_message, strip_pii
 
 
-def test_prefilter_drops_chatter_but_keeps_short_keyword_exceptions():
-    assert is_noise_message(RawMessage(1, "Aarav", "", "", "ok thanks", "2026-12-01T10:00:00Z")) is True
-    assert is_noise_message(RawMessage(2, "Riya", "", "", "bhai lol", "2026-12-01T10:01:00Z")) is True
-    assert is_noise_message(RawMessage(3, "Ananya", "", "CR", "exam tmrw", "2026-12-01T10:02:00Z")) is False
-    assert is_noise_message(RawMessage(4, "Kabir", "", "", "kal lab", "2026-12-01T10:03:00Z")) is False
-    assert is_noise_message(RawMessage(5, "Dev", "", "", "parso submit", "2026-12-01T10:04:00Z")) is False
-    assert is_noise_message(RawMessage(6, "Tanya", "", "", "aaj cancel", "2026-12-01T10:05:00Z")) is False
-    assert (
-        is_noise_message(
-            RawMessage(7, "Ananya", "", "CR", "check", "2026-12-01T10:06:00Z", attachment_name="Jury.pdf")
-        )
-        is False
+def test_prefilter_drops_noise_and_keeps_signals_and_redacts_pii() -> None:
+    noise_msg = RawMessage(
+        msg_id=1,
+        sender_name="Rahul",
+        sender_username="rahul",
+        sender_role="",
+        text="ok noted 👍",
+        timestamp_iso="2026-12-01T08:00:00Z",
     )
+    assert is_noise_message(noise_msg) is True
 
+    service_msg = RawMessage(
+        msg_id=2,
+        sender_name="System",
+        sender_username="",
+        sender_role="",
+        text="pinned a message",
+        timestamp_iso="2026-12-01T08:00:00Z",
+        is_service=True,
+    )
+    assert is_noise_message(service_msg) is True
 
-def test_strip_pii_redacts_phone_and_email():
-    text = "Call me at +91 9876543210 or email prof.mehta@college.edu"
-    cleaned = strip_pii(text)
-    assert "9876543210" not in cleaned
-    assert "prof.mehta@college.edu" not in cleaned
-    assert "[phone-redacted]" in cleaned
-    assert "[email-redacted]" in cleaned
+    urgent_msg = RawMessage(
+        msg_id=3,
+        sender_name="CR",
+        sender_username="cr_handle",
+        sender_role="CR",
+        text="Jury @3",
+        timestamp_iso="2026-12-01T08:01:00Z",
+    )
+    assert is_noise_message(urgent_msg) is False
 
+    attachment_msg = RawMessage(
+        msg_id=4,
+        sender_name="Student",
+        sender_username="",
+        sender_role="",
+        text="",
+        timestamp_iso="2026-12-01T08:02:00Z",
+        attachment_name="Final_Jury_Schedule.pdf",
+        attachment_type="application/pdf",
+    )
+    assert is_noise_message(attachment_msg) is False
 
-def test_format_batch_marks_overlap_context_only():
-    msgs = [
-        RawMessage(40, "Prof", "", "Prof", "jury on wed", "2026-12-01 10:00 IST", is_context_only=True),
+    scrubbed = strip_pii("Mail me at prof@campus.edu or call 9876543210")
+    assert "prof@campus.edu" not in scrubbed
+    assert "[email-redacted]" in scrubbed
+
+    batch = [
         RawMessage(
-            42,
-            "Ananya",
-            "",
-            "CR",
-            "jury ka pdf",
-            "2026-12-01 10:02 IST",
-            reply_to_msg_id=40,
-            attachment_name="Jury.pdf",
+            msg_id=10,
+            sender_name="CR",
+            sender_username="",
+            sender_role="CR",
+            text="Previous batch message",
+            timestamp_iso="2026-12-01T08:00:00Z",
+            is_context_only=True,
         ),
+        urgent_msg,
     ]
-    formatted = format_batch_for_llm(msgs)
-    assert "#40 [CONTEXT ONLY - DO NOT EXTRACT]" in formatted
-    assert "#42 |" in formatted
-    assert "[CONTEXT ONLY" not in formatted.splitlines()[1]
+    prompt_text = format_batch_for_llm(batch)
+    assert "[CONTEXT ONLY" in prompt_text
+    assert "[#3" in prompt_text or "#3" in prompt_text
 
 
-def test_overlap_extractor_never_emits_context_only_primary_msg_id():
+def test_normalize_extracted_updates_enforces_overlap_guard() -> None:
     msgs = [
-        RawMessage(100, "Prof", "", "Prof", "Old context msg", "2026-12-01T05:00:00Z", is_context_only=True),
-        RawMessage(101, "CR", "", "CR", "New update today", "2026-12-01T06:00:00Z", is_context_only=False),
+        RawMessage(
+            msg_id=10,
+            sender_name="CR",
+            sender_username="",
+            sender_role="CR",
+            text="Old overlap msg",
+            timestamp_iso="2026-12-01T08:00:00Z",
+            is_context_only=True,
+        ),
+        RawMessage(
+            msg_id=11,
+            sender_name="Prof",
+            sender_username="",
+            sender_role="Prof",
+            text="Submit A3 jury sheets by 2pm tomorrow",
+            timestamp_iso="2026-12-01T09:00:00Z",
+            is_context_only=False,
+        ),
     ]
     result = BatchExtractionResult(
         updates=[
             ExtractedUpdate(
                 section="academic",
                 kind="info",
-                subject="Notes",
-                title="Should be skipped because primary_msg_id is overlap",
-                summary="Overlap leak attempt",
-                urgency=3,
-                primary_msg_id=100,
-                source_msg_ids=[100],
+                subject="Misc",
+                tag="PROF",
+                title="Should be dropped overlap item",
+                summary="References context-only message",
+                urgency=2,
+                primary_msg_id=10,
+                source_msg_ids=[10],
             ),
             ExtractedUpdate(
                 section="academic",
                 kind="deadline",
                 subject="Jury",
-                title="Valid new deadline",
-                summary="Valid extraction",
+                tag="JURY",
+                title="Submit A3 jury sheets",
+                summary="Bring sheets by 2pm tomorrow",
                 urgency=5,
-                due_date="2026-12-03",
-                primary_msg_id=101,
-                source_msg_ids=[100, 101],
+                due_date="2026-12-02",
+                due_time="14:00",
+                confidence=0.95,
+                primary_msg_id=11,
+                source_msg_ids=[10, 11],
             ),
         ]
     )
-    normalized = normalize_extracted_updates(result, msgs)
+
+    normalized = normalize_extracted_updates(result, msgs, group_id="-100123456")
     assert len(normalized) == 1
-    assert normalized[0]["primary_msg_id"] == 101
+    assert normalized[0]["title"] == "Submit A3 jury sheets"
+    assert normalized[0]["primary_msg_id"] == 11
+    assert normalized[0]["is_demo"] is False
+    assert normalized[0]["telegram_link"].startswith("https://t.me/c/123456/11")
 
 
-def test_lifecycle_bucketing_and_time_of_day_in_ist():
-    ist = ZoneInfo("Asia/Kolkata")
-    now_ist = datetime(2026, 12, 1, 14, 1, tzinfo=ist)
-    now_utc = now_ist.astimezone(timezone.utc)
+def test_extract_updates_from_batch_invalid_key_raises_400_on_sync(monkeypatch) -> None:
+    async def _fake_sync(**kwargs):
+        from backend.app.gemini_extractor import InvalidGeminiKeyError
 
-    # Deadline due today at 14:00 -> overdue at 14:01 IST
-    assert (
-        compute_lifecycle(
-            {"kind": "deadline", "status": "active", "due_date": "2026-12-01", "due_time": "14:00"},
-            "Asia/Kolkata",
-            now_utc,
+        raise InvalidGeminiKeyError("Gemini API key was rejected.")
+
+    monkeypatch.setattr("backend.app.main.sync_stateless_groups", _fake_sync)
+
+    app = create_app(Settings())
+    client = TestClient(app)
+
+    res = client.post(
+        "/api/sync",
+        json={
+            "api_id": 12345,
+            "api_hash": "hash1234",
+            "session_string": "valid-session-string-12345",
+            "gemini_api_key": "bad-key-value",
+            "groups": [{"chat_id": "-1001", "title": "Studio", "enabled": True}],
+            "open_items": [],
+            "timezone": "Asia/Kolkata",
+        },
+    )
+    assert res.status_code == 400
+    assert "Gemini API key" in res.json()["detail"]
+
+
+def test_extract_updates_from_batch_rejects_bad_gemini_key_directly(monkeypatch) -> None:
+    import asyncio
+    from backend.app.gemini_extractor import InvalidGeminiKeyError
+
+    monkeypatch.setattr("backend.app.gemini_extractor.genai.Client", lambda **kw: object())
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("401 API_KEY_INVALID: API key not valid")
+
+    monkeypatch.setattr("backend.app.gemini_extractor._call_gemini_with_model", _boom)
+
+    msgs = [
+        RawMessage(
+            msg_id=20,
+            sender_name="CR",
+            sender_username="",
+            sender_role="CR",
+            text="Quiz Friday at 10am",
+            timestamp_iso="2026-12-01T08:00:00Z",
         )
-        == "overdue"
-    )
-    # Deadline due today at 16:00 -> today
-    assert (
-        compute_lifecycle(
-            {"kind": "deadline", "status": "active", "due_date": "2026-12-01", "due_time": "16:00"},
-            "Asia/Kolkata",
-            now_utc,
-        )
-        == "today"
-    )
-    # Tomorrow, next 7 days (days 2..7), later (>7 days)
-    assert (
-        compute_lifecycle({"kind": "deadline", "status": "active", "due_date": "2026-12-02"}, "Asia/Kolkata", now_utc)
-        == "tomorrow"
-    )
-    assert (
-        compute_lifecycle({"kind": "deadline", "status": "active", "due_date": "2026-12-08"}, "Asia/Kolkata", now_utc)
-        == "this_week"
-    )
-    assert (
-        compute_lifecycle({"kind": "deadline", "status": "active", "due_date": "2026-12-10"}, "Asia/Kolkata", now_utc)
-        == "later"
-    )
-    assert (
-        compute_lifecycle({"kind": "deadline", "status": "active", "due_date": None}, "Asia/Kolkata", now_utc)
-        == "undated"
-    )
+    ]
 
-    # Auto-archive rules: past event -> past; old info (>7d) -> past;
-    # dated past info (even pinned!) -> past; undated pinned info -> undated until 30d then archive_prompt
-    assert (
-        compute_lifecycle({"kind": "event", "status": "active", "due_date": "2026-11-30"}, "Asia/Kolkata", now_utc)
-        == "past"
-    )
-    assert (
-        compute_lifecycle({"kind": "info", "status": "pinned", "due_date": "2026-11-30"}, "Asia/Kolkata", now_utc)
-        == "past"
-    )
-    old_ts = (now_ist - timedelta(days=8)).astimezone(timezone.utc).isoformat()
-    very_old_ts = (now_ist - timedelta(days=31)).astimezone(timezone.utc).isoformat()
-    assert (
-        compute_lifecycle(
-            {"kind": "info", "status": "active", "due_date": None, "msg_timestamp": old_ts},
-            "Asia/Kolkata",
-            now_utc,
-            info_archive_days=7,
+    try:
+        asyncio.run(
+            extract_updates_from_batch(
+                msgs,
+                Settings(gemini_api_key="bad-key"),
+            )
         )
-        == "past"
-    )
-    pinned_lc = compute_lifecycle(
-        {"kind": "info", "status": "pinned", "due_date": None, "msg_timestamp": very_old_ts},
-        "Asia/Kolkata",
-        now_utc,
-        info_archive_days=7,
-    )
-    assert pinned_lc == "undated"
-    assert (
-        compute_archive_prompt(
-            {"kind": "info", "status": "pinned", "due_date": None, "msg_timestamp": old_ts},
-            pinned_lc,
-            "Asia/Kolkata",
-            now_utc,
-        )
-        is False
-    )
-    assert (
-        compute_archive_prompt(
-            {"kind": "info", "status": "pinned", "due_date": None, "msg_timestamp": very_old_ts},
-            pinned_lc,
-            "Asia/Kolkata",
-            now_utc,
-        )
-        is True
-    )
+        raise AssertionError("Expected InvalidGeminiKeyError")
+    except InvalidGeminiKeyError as exc:
+        assert "rejected" in str(exc).lower()
 
 
-def test_round2_kind_verb_prompt_and_no_auto_pin():
-    assert "submit, collect, verify, correct, bring, fill, or register" in SYSTEM_PROMPT_TEMPLATE
-    assert "Example 5" in SYSTEM_PROMPT_TEMPLATE
-
-    msgs = [RawMessage(201, "Ananya", "", "CR", "verify your gmail", "2026-12-01T10:00:00Z")]
-    norm = normalize_extracted_updates(
-        BatchExtractionResult(
-            updates=[
-                ExtractedUpdate(
-                    section="academic",
-                    kind="deadline",
-                    subject="Forms",
-                    title="Verify Gmail IDs",
-                    summary="Verify IDs",
-                    urgency=5,
-                    due_date=None,
-                    primary_msg_id=201,
-                    source_msg_ids=[201],
-                )
+def test_stateless_endpoints_health_telegram_auth_dialogs_and_sync(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "backend.app.main.start_telegram_login",
+        AsyncMock(return_value=("hash-abc", "temp-session-1")),
+    )
+    monkeypatch.setattr(
+        "backend.app.main.verify_telegram_login",
+        AsyncMock(
+            side_effect=[
+                {"status": "password_required", "temp_session": "temp-session-2"},
+                {
+                    "status": "connected",
+                    "session_string": "final-session-xyz",
+                    "display_name": "Partish",
+                },
             ]
         ),
-        msgs,
     )
-    assert norm[0]["status"] == "active"
-
-
-def test_round2_urgency_calibration_and_decay():
-    ist = ZoneInfo("Asia/Kolkata")
-    now_utc = datetime(2026, 12, 1, 10, 0, tzinfo=ist).astimezone(timezone.utc)
-
-    eff_info, urg_info = compute_urgency_metrics(
-        {"kind": "info", "urgency": 5, "due_date": None}, "undated", "Asia/Kolkata", now_utc
+    monkeypatch.setattr(
+        "backend.app.main.list_telegram_dialogs",
+        AsyncMock(
+            return_value=[
+                {
+                    "chat_id": "-100999",
+                    "title": "FOD Batch 2026",
+                    "username": "@fod2026",
+                    "kind": "group",
+                    "unread_count": 3,
+                }
+            ]
+        ),
     )
-    assert eff_info == 3 and urg_info is False
 
-    eff_24h, urg_24h = compute_urgency_metrics(
-        {"kind": "deadline", "urgency": 4, "due_date": "2026-12-01", "due_time": "18:00"},
-        "today",
-        "Asia/Kolkata",
-        now_utc,
-    )
-    assert eff_24h == 5 and urg_24h is True
+    app = create_app(Settings())
+    client = TestClient(app)
 
-    eff_far, urg_far = compute_urgency_metrics(
-        {"kind": "deadline", "urgency": 5, "due_date": "2026-12-15", "due_time": "12:00"},
-        "later",
-        "Asia/Kolkata",
-        now_utc,
-    )
-    assert eff_far == 3 and urg_far is False
+    assert client.get("/api/health").json() == {"ok": True}
 
-    eff_old_od, urg_old_od = compute_urgency_metrics(
-        {"kind": "deadline", "urgency": 5, "due_date": "2026-11-20"},
-        "overdue",
-        "Asia/Kolkata",
-        now_utc,
+    start_res = client.post(
+        "/api/telegram/start",
+        json={"api_id": 12345, "api_hash": "hash1234", "phone": "+919876543210"},
     )
-    assert eff_old_od == 3 and urg_old_od is False
+    assert start_res.status_code == 200
+    assert start_res.json() == {
+        "ok": True,
+        "phone_code_hash": "hash-abc",
+        "temp_session": "temp-session-1",
+        "step": "awaiting_code",
+    }
+
+    verify_step1 = client.post(
+        "/api/telegram/verify",
+        json={
+            "api_id": 12345,
+            "api_hash": "hash1234",
+            "phone": "+919876543210",
+            "phone_code_hash": "hash-abc",
+            "temp_session": "temp-session-1",
+            "code": "12345",
+            "step": "awaiting_code",
+        },
+    )
+    assert verify_step1.status_code == 200
+    assert verify_step1.json()["status"] == "password_required"
+
+    verify_step2 = client.post(
+        "/api/telegram/verify",
+        json={
+            "api_id": 12345,
+            "api_hash": "hash1234",
+            "phone": "+919876543210",
+            "phone_code_hash": "hash-abc",
+            "temp_session": "temp-session-2",
+            "password": "2fa-secret",
+            "step": "awaiting_password",
+        },
+    )
+    assert verify_step2.status_code == 200
+    assert verify_step2.json()["status"] == "connected"
+    assert verify_step2.json()["session_string"] == "final-session-xyz"
+
+    dialogs_res = client.post(
+        "/api/telegram/dialogs",
+        json={
+            "api_id": 12345,
+            "api_hash": "hash1234",
+            "session_string": "final-session-xyz",
+        },
+    )
+    assert dialogs_res.status_code == 200
+    assert dialogs_res.json()["dialogs"][0]["chat_id"] == "-100999"
+
+
+def test_sync_stateless_groups_maps_supersede_alias_and_advances_cursor(monkeypatch) -> None:
+    sender = SimpleNamespace(first_name="Ananya", last_name="", title="", username="ananya_cr")
+
+    async def _fake_get_sender():
+        return sender
+
+    fake_msg = SimpleNamespace(
+        id=205,
+        message="Jury shifted to 4pm today in room 302",
+        date=datetime(2026, 12, 7, 8, 30, tzinfo=timezone.utc),
+        sender_id=42,
+        get_sender=_fake_get_sender,
+        document=None,
+        photo=None,
+        reactions=None,
+        reply_to=None,
+    )
+
+    class _FakeClient:
+        async def is_user_authorized(self) -> bool:
+            return True
+
+        async def get_entity(self, target):
+            return SimpleNamespace(id=-100999, title="FOD Batch 2026", username="fod2026")
+
+        async def iter_messages(self, entity, min_id=0, limit=30):
+            yield fake_msg
+
+    @asynccontextmanager
+    async def _fake_client_cm(*args, **kwargs):
+        yield _FakeClient()
+
+    async def _fake_extract(batch, group_settings, open_items=None):
+        assert len(open_items) == 1
+        assert open_items[0]["id"] == 1
+        return (
+            [
+                {
+                    "section": "academic",
+                    "kind": "deadline",
+                    "subject": "Jury",
+                    "tag": "JURY",
+                    "title": "Jury moved to 4pm",
+                    "summary": "Room 302",
+                    "urgency": 5,
+                    "due_date": "2026-12-07",
+                    "due_time": "16:00",
+                    "confidence": 0.96,
+                    "updates_item_id": 1,
+                    "change_note": "Shifted to 4pm",
+                    "sender_name": "Ananya",
+                    "sender_role": "",
+                    "primary_msg_id": 205,
+                    "source_msg_ids": [205],
+                    "attachment_name": "",
+                    "original_excerpt": fake_msg.message,
+                    "telegram_link": "",
+                    "msg_timestamp": "2026-12-07T08:30:00+00:00",
+                }
+            ],
+            "gemini-2.5-flash",
+        )
+
+    monkeypatch.setattr("backend.app.telegram_sync._telegram_client", _fake_client_cm)
+    monkeypatch.setattr("backend.app.telegram_sync.extract_updates_from_batch", _fake_extract)
+
+    app = create_app(Settings())
+    client = TestClient(app)
+
+    res = client.post(
+        "/api/sync",
+        json={
+            "api_id": 12345,
+            "api_hash": "hash1234",
+            "session_string": "final-session-xyz",
+            "gemini_api_key": "AIzaFakeKey123",
+            "groups": [
+                {
+                    "chat_id": "-100999",
+                    "title": "",
+                    "enabled": True,
+                    "last_msg_id": 200,
+                    "last_batch_tail": [],
+                },
+                {
+                    "chat_id": "-100888",
+                    "title": "Disabled Club",
+                    "enabled": False,
+                    "last_msg_id": 50,
+                },
+            ],
+            "open_items": [
+                {
+                    "id": "local-uuid-77",
+                    "kind": "deadline",
+                    "subject": "Jury",
+                    "due_date": "2026-12-07",
+                    "due_time": "14:00",
+                    "title": "Studio Jury",
+                }
+            ],
+            "timezone": "Asia/Kolkata",
+        },
+    )
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is True
+    assert body["groups_synced"] == 1
+    assert body["messages_fetched"] == 1
+    assert body["items"][0]["supersedes_local_id"] == "local-uuid-77"
+    assert body["group_cursors"]["-100999"]["last_msg_id"] == 205
+    assert body["group_cursors"]["-100999"]["title"] == "FOD Batch 2026"

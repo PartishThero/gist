@@ -2,11 +2,8 @@ import {
   AlertTriangle,
   ArrowRight,
   BookOpen,
-  Calendar,
   CalendarDays,
-  CalendarRange,
   ChevronDown,
-  ChevronRight,
   Layers,
   Link2,
   Maximize2,
@@ -16,13 +13,13 @@ import {
   RotateCcw,
   Search,
   Settings,
+  Sparkles,
   Trash2,
 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnalogClockCard } from './components/AnalogClockCard'
 import { AnimatedRow, CountUp } from './components/AnimatedPrimitives'
-import { AuthScreen, type AuthScreenMode } from './components/AuthScreen'
 import { CommandPalette } from './components/CommandPalette'
 import { ConnectionsModal } from './components/ConnectionsModal'
 import { FilterBar, type FilterState } from './components/FilterBar'
@@ -30,397 +27,169 @@ import { MiniCalendarCard } from './components/MiniCalendarCard'
 import { QuickAddInput } from './components/QuickAddInput'
 import { SettingsDrawer } from './components/SettingsDrawer'
 import { TodaySummaryCard } from './components/TodaySummaryCard'
-import { UpdateRow, type EditFieldsPayload } from './components/UpdateRow'
-import type {
-  AuthMeResponse,
-  BootstrapResponse,
-  LifecycleBucket,
-  PulseUpdate,
-  SectionCounts,
-  SectionKey,
-  StatusInfo,
-  UpdateStatus,
-} from './types'
-import { apiFetch, setOnSessionExpired } from './lib/apiClient'
-import { getSupabaseClient } from './lib/supabase'
-import { formatRelativeAge, groupUpdatesByLifecycle } from './utils/grouping'
-import { parseUrlState, serializeUrlState } from './utils/urlState'
+import { type EditFieldsPayload, UpdateRow } from './components/UpdateRow'
+import {
+  type LocalWorkspace,
+  type StatelessSyncResponse,
+  computeBootstrap,
+  createEmptyWorkspace,
+  createPersonalTodoItem,
+  loadWorkspace,
+  mergeSyncResponse,
+  saveWorkspace,
+} from './lib/localStore'
+import type { PulseUpdate, SectionKey, UpdateStatus } from './types'
+import { groupUpdatesByLifecycle } from './utils/grouping'
 
-const SECTION_META: {
-  key: SectionKey
-  label: string
-  shortLabel: string
-  subtitle: string
-  icon: typeof BookOpen
-}[] = [
-  {
-    key: 'academic',
-    label: 'Academic & Important',
-    shortLabel: 'Academic',
-    subtitle: 'Deadlines, juries, class notices & course resources',
-    icon: BookOpen,
-  },
-  {
-    key: 'events',
-    label: 'Events & Clubs',
-    shortLabel: 'Events',
-    subtitle: 'Hackathons, workshops, auditions & campus events',
-    icon: CalendarDays,
-  },
-  {
-    key: 'lost_found',
-    label: 'Lost & Found',
-    shortLabel: 'Lost/Found',
-    subtitle: 'Misplaced items & campus finds',
-    icon: PackageSearch,
-  },
-  {
-    key: 'all',
-    label: 'All Updates',
-    shortLabel: 'All',
-    subtitle: 'Combined chronological planner',
-    icon: Layers,
-  },
-]
-
-const EASE_OUT_EXPO: [number, number, number, number] = [0.23, 1, 0.32, 1]
-const COLLAPSE_STORAGE_KEY = 'gist_group_collapse_v1'
-const CLOCK_PREF_KEY = 'gist_show_clock_v1'
-const GROUP_CAP = 5
-
-interface UndoToastState {
-  message: string
-  onUndo?: () => Promise<void> | void
+const DEFAULT_FILTERS: FilterState = {
+  q: '',
+  kind: 'all',
+  subjects: [],
+  urgentOnly: false,
+  hasAttachment: false,
+  sender: '',
+  selectedDate: null,
+  groupId: null,
+  scope: 'focused',
 }
 
-function loadJsonStorage<T>(key: string, fallback: T): T {
+const SECTION_TABS: { key: SectionKey; label: string; icon: typeof Layers }[] = [
+  { key: 'all', label: 'All', icon: Layers },
+  { key: 'academic', label: 'Academic', icon: BookOpen },
+  { key: 'events', label: 'Events', icon: CalendarDays },
+  { key: 'lost_found', label: 'Lost & Found', icon: PackageSearch },
+]
+
+const GROUP_CAP = 6
+
+function loadBoolPref(key: string, fallback: boolean): boolean {
   try {
     const raw = localStorage.getItem(key)
-    return raw ? (JSON.parse(raw) as T) : fallback
+    if (raw === null) return fallback
+    return raw === '1'
   } catch {
     return fallback
   }
 }
 
-function msUntilNextMidnight(timezone: string): number {
-  const now = new Date()
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: timezone,
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  })
-    .formatToParts(now)
-    .reduce<Record<string, number>>((acc, p) => {
-      if (p.type !== 'literal') acc[p.type] = Number(p.value)
-      return acc
-    }, {})
-  const secsPassed = (parts.hour || 0) * 3600 + (parts.minute || 0) * 60 + (parts.second || 0)
-  return Math.max(5000, (86400 - secsPassed + 2) * 1000)
+function loadJsonPref<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return fallback
+    return JSON.parse(raw) as T
+  } catch {
+    return fallback
+  }
+}
+
+function daysBetweenIso(laterIso: string, earlierIso: string): number {
+  const a = new Date(`${laterIso}T00:00:00Z`).getTime()
+  const b = new Date(`${earlierIso}T00:00:00Z`).getTime()
+  return Math.round((a - b) / 86400000)
+}
+
+function formatIsoInTz(date: Date, tz: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(date)
+  } catch {
+    return date.toISOString().slice(0, 10)
+  }
 }
 
 export default function App() {
-  const reduced = useReducedMotion()
-  const searchRef = useRef<HTMLInputElement>(null)
-  const initialUrl = useMemo(() => parseUrlState(window.location.search), [])
+  const reducedMotion = useReducedMotion()
 
-  const [authLoading, setAuthLoading] = useState(true)
-  const [authInfo, setAuthInfo] = useState<AuthMeResponse>({ authenticated: false })
-  const [authMode, setAuthMode] = useState<AuthScreenMode>(() =>
-    window.location.pathname === '/reset-password' ? 'reset' : 'signin'
-  )
-  const [recoveryPending, setRecoveryPending] = useState(false)
-  const [authError, setAuthError] = useState<string | null>(null)
-  const [authNotice, setAuthNotice] = useState<string | null>(null)
-
-  const [section, setSection] = useState<SectionKey>(initialUrl.section)
-  const [filters, setFilters] = useState<FilterState>(initialUrl.filters)
-
-  const [updates, setUpdates] = useState<PulseUpdate[]>([])
-  const [counts, setCounts] = useState<SectionCounts>({
-    academic: 0,
-    events: 0,
-    lost_found: 0,
-    all: 0,
-    done: 0,
-    past: 0,
-    urgent: 0,
-    overdue: 0,
-    old_overdue_count: 0,
-    due_today: 0,
-    undated: 0,
-    new_since_last_visit: 0,
-    subjects: [],
-    senders: [],
-    event_dates: [],
-    date_meta: {},
-  })
-  const [statusInfo, setStatusInfo] = useState<StatusInfo | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [fetchError, setFetchError] = useState<string | null>(null)
-  const [syncing, setSyncing] = useState(false)
-  const [toast, setToast] = useState<UndoToastState | null>(null)
-  const toastTimerRef = useRef<number | null>(null)
-
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [connectionsOpen, setConnectionsOpen] = useState(false)
-  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [workspace, setWorkspace] = useState<LocalWorkspace>(() => loadWorkspace())
+  const workspaceRef = useRef<LocalWorkspace>(workspace)
+  workspaceRef.current = workspace
+  const [section, setSection] = useState<SectionKey>('all')
+  const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS)
   const [focusMode, setFocusMode] = useState(false)
-  const [mobilePlannerOpen, setMobilePlannerOpen] = useState(false)
-  // Analog clock default ON matching reference
-  const [showAnalogClock, setShowAnalogClock] = useState<boolean>(() => loadJsonStorage(CLOCK_PREF_KEY, true))
-
-  const [collapsePrefs, setCollapsePrefs] = useState<Partial<Record<LifecycleBucket, boolean>>>(() =>
-    loadJsonStorage(COLLAPSE_STORAGE_KEY, {})
+  const [analogClockEnabled, setAnalogClockEnabled] = useState(() =>
+    loadBoolPref('gist_analog_clock', true)
   )
-  const [expandedCaps, setExpandedCaps] = useState<Partial<Record<LifecycleBucket, boolean>>>({})
+  const [collapsePrefs, setCollapsePrefs] = useState<Record<string, boolean>>(() =>
+    loadJsonPref<Record<string, boolean>>('gist_collapse_prefs', {})
+  )
+  const [expandedCaps, setExpandedCaps] = useState<Record<string, boolean>>({})
 
-  const [focusedIndex, setFocusedIndex] = useState<number>(-1)
+  const [syncing, setSyncing] = useState(false)
+  const [toast, setToast] = useState<{ message: string; undoUpdate?: PulseUpdate } | null>(null)
+  const [connectionsModal, setConnectionsModal] = useState<{
+    open: boolean
+    tab: 'telegram' | 'gemini' | 'groups'
+  }>({ open: false, tab: 'telegram' })
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+
+  const [focusedIndex, setFocusedIndex] = useState(-1)
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [editTrigger, setEditTrigger] = useState(0)
+  const [animateInitial] = useState(true)
 
-  const initialMountAnimDoneRef = useRef(false)
-  const [animateInitial, setAnimateInitial] = useState(true)
-  const recoveryPendingRef = useRef(false)
+  const searchRef = useRef<HTMLInputElement | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
 
-  const showToast = useCallback((message: string, onUndo?: () => Promise<void> | void) => {
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
-    setToast({ message, onUndo })
+  const updateWorkspace = useCallback(
+    (updater: (prev: LocalWorkspace) => LocalWorkspace): LocalWorkspace => {
+      const next = saveWorkspace(updater(workspaceRef.current))
+      workspaceRef.current = next
+      setWorkspace(next)
+      return next
+    },
+    []
+  )
+
+  const showToast = useCallback((message: string, undoUpdate?: PulseUpdate) => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current)
+    }
+    setToast({ message, undoUpdate })
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null)
-    }, 6000)
+    }, undoUpdate ? 6500 : 4000)
   }, [])
 
-  useEffect(() => {
-    if (!authInfo.authenticated || authLoading || recoveryPending) return
-    const qs = serializeUrlState({ section, filters })
-    const basePath = window.location.pathname.startsWith('/auth/') || window.location.pathname === '/reset-password'
-      ? '/'
-      : window.location.pathname
-    const nextUrl = `${basePath}${qs}`
-    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
-      window.history.replaceState(null, '', nextUrl)
-    }
-  }, [authInfo.authenticated, authLoading, recoveryPending, section, filters])
+  const { items, counts, statusInfo } = useMemo(
+    () => computeBootstrap(workspace, { section, filters }),
+    [workspace, section, filters]
+  )
 
-  useEffect(() => {
-    setOnSessionExpired((message) => {
-      recoveryPendingRef.current = false
-      setRecoveryPending(false)
-      setAuthError(message)
-      setAuthNotice(null)
-      setAuthMode('signin')
-      setUpdates([])
-      setStatusInfo(null)
-      setAuthInfo({ authenticated: false })
-    })
-    return () => setOnSessionExpired(null)
-  }, [])
+  const timezone = workspace.timezone || 'Asia/Kolkata'
 
-  useEffect(() => {
-    const searchParams = new URLSearchParams(window.location.search)
-    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''))
-    const urlError =
-      searchParams.get('error_description') ||
-      searchParams.get('error') ||
-      hashParams.get('error_description') ||
-      hashParams.get('error')
-    if (urlError) {
-      setAuthError(urlError)
-      window.history.replaceState(null, '', '/')
-    }
+  const hasNarrowingFilter = Boolean(
+    filters.q.trim() ||
+      filters.kind !== 'all' ||
+      filters.subjects.length > 0 ||
+      filters.urgentOnly ||
+      filters.hasAttachment ||
+      filters.sender.trim() ||
+      filters.selectedDate ||
+      filters.groupId
+  )
 
-    const isRecoveryUrl =
-      window.location.pathname === '/reset-password' ||
-      searchParams.get('type') === 'recovery' ||
-      hashParams.get('type') === 'recovery'
-    if (isRecoveryUrl) {
-      recoveryPendingRef.current = true
-      setRecoveryPending(true)
-      setAuthMode('reset')
-    }
+  const hasAnyActiveFilter = hasNarrowingFilter || filters.scope === 'all'
 
-    const client = getSupabaseClient()
-    if (!client) {
-      setAuthLoading(false)
-      setAuthInfo({ authenticated: false })
-      return
-    }
+  const visibleItems = useMemo(() => {
+    if (!focusMode) return items
+    return items.filter((item) => item.lifecycle === 'overdue' || item.lifecycle === 'today')
+  }, [items, focusMode])
 
-    let mounted = true
-    const wasConfirmCallback = window.location.pathname === '/auth/confirm'
-
-    const {
-      data: { subscription },
-    } = client.auth.onAuthStateChange((event, session) => {
-      if (!mounted) return
-      if (event === 'PASSWORD_RECOVERY') {
-        recoveryPendingRef.current = true
-        setRecoveryPending(true)
-        setAuthMode('reset')
-        setAuthInfo({ authenticated: false })
-        setAuthLoading(false)
-        return
-      }
-      if (event === 'SIGNED_OUT' || !session?.access_token) {
-        recoveryPendingRef.current = false
-        setRecoveryPending(false)
-        setUpdates([])
-        setStatusInfo(null)
-        setAuthInfo({ authenticated: false })
-        setAuthLoading(false)
-        return
-      }
-      if (!recoveryPendingRef.current) {
-        if (event === 'SIGNED_IN' && wasConfirmCallback) {
-          setAuthNotice(null)
-          showToast('Email verified — welcome to Gist!')
-        }
-        setAuthError(null)
-        setAuthInfo({ authenticated: true })
-        setAuthLoading(false)
-      }
-    })
-
-    client.auth
-      .getSession()
-      .then(({ data }) => {
-        if (!mounted) return
-        if (data.session?.access_token && !recoveryPendingRef.current) {
-          setAuthInfo({ authenticated: true })
-        } else {
-          setAuthInfo({ authenticated: false })
-        }
-      })
-      .catch(() => {
-        if (mounted) setAuthInfo({ authenticated: false })
-      })
-      .finally(() => {
-        if (mounted) setAuthLoading(false)
-      })
-
-    return () => {
-      mounted = false
-      subscription.unsubscribe()
-    }
-  }, [showToast])
-
-  const fetchData = useCallback(async () => {
-    if (!authInfo.authenticated || recoveryPending) return
-    setFetchError(null)
-    try {
-      const params = new URLSearchParams()
-      if (section !== 'all') params.set('section', section)
-      if (filters.kind !== 'all') params.set('kind', filters.kind)
-      for (const s of filters.subjects) params.append('subject', s)
-      if (filters.selectedDate) params.set('date', filters.selectedDate)
-      if (filters.q.trim()) params.set('q', filters.q.trim())
-      if (filters.urgentOnly) params.set('urgency_min', '4')
-      if (filters.hasAttachment) params.set('has_attachment', 'true')
-      if (filters.sender) params.set('sender', filters.sender)
-      if (filters.groupId) params.set('group_id', String(filters.groupId))
-      params.set('include_past', 'true')
-
-      const res = await apiFetch(`/api/bootstrap?${params.toString()}`)
-      if (res.status === 401) {
-        setAuthInfo({ authenticated: false })
-        return
-      }
-      if (!res.ok) {
-        throw new Error('Could not reach Gist backend')
-      }
-      const data: BootstrapResponse = await res.json()
-      setUpdates(data.items || [])
-      if (data.counts) setCounts(data.counts)
-      if (data.status) setStatusInfo(data.status)
-    } catch (err) {
-      setFetchError(err instanceof Error ? err.message : 'Failed to load updates')
-    } finally {
-      setLoading(false)
-      if (!initialMountAnimDoneRef.current) {
-        initialMountAnimDoneRef.current = true
-        window.setTimeout(() => setAnimateInitial(false), 450)
-      }
-    }
-  }, [authInfo.authenticated, recoveryPending, section, filters])
-
-  useEffect(() => {
-    if (authInfo.authenticated && !recoveryPending) {
-      fetchData()
-    }
-  }, [authInfo.authenticated, recoveryPending, fetchData])
-
-  useEffect(() => {
-    if (!authInfo.authenticated || recoveryPending) return
-    const t = window.setTimeout(() => {
-      apiFetch('/api/seen', { method: 'POST' }).catch(() => {})
-    }, 3000)
-    return () => window.clearTimeout(t)
-  }, [authInfo.authenticated, recoveryPending])
-
-  useEffect(() => {
-    const onFocus = () => fetchData()
-    window.addEventListener('focus', onFocus)
-
-    const tz = statusInfo?.timezone || 'Asia/Kolkata'
-    const midnightTimer = window.setTimeout(() => {
-      fetchData()
-    }, msUntilNextMidnight(tz))
-
-    return () => {
-      window.removeEventListener('focus', onFocus)
-      window.clearTimeout(midnightTimer)
-    }
-  }, [fetchData, statusInfo?.timezone])
-
-  function updateFilters(patch: Partial<FilterState>) {
-    setFilters((prev) => ({ ...prev, ...patch }))
-  }
-
-  function clearAllFilters() {
-    setFilters({
-      q: '',
-      kind: 'all',
-      subjects: [],
-      urgentOnly: false,
-      hasAttachment: false,
-      sender: '',
-      selectedDate: null,
-      groupId: null,
-      scope: 'focused',
-    })
-  }
-
-  function toggleGroupOpen(key: LifecycleBucket, currentOpen: boolean) {
-    if (key === 'overdue') return
-    const next = { ...collapsePrefs, [key]: !currentOpen }
-    setCollapsePrefs(next)
-    localStorage.setItem(COLLAPSE_STORAGE_KEY, JSON.stringify(next))
-  }
-
-  const hasAnyActiveFilter =
-    Boolean(filters.q.trim()) ||
-    filters.kind !== 'all' ||
-    filters.subjects.length > 0 ||
-    filters.urgentOnly ||
-    filters.hasAttachment ||
-    Boolean(filters.sender) ||
-    Boolean(filters.selectedDate) ||
-    Boolean(filters.groupId)
-
-  const grouped = useMemo(() => {
-    const base = groupUpdatesByLifecycle(updates, {
-      focusedOnly: filters.scope === 'focused' && !hasAnyActiveFilter,
-    })
-    if (focusMode) {
-      return base.filter((g) => g.key === 'overdue' || g.key === 'today')
-    }
-    return base
-  }, [updates, filters.scope, hasAnyActiveFilter, focusMode])
+  const grouped = useMemo(
+    () =>
+      groupUpdatesByLifecycle(visibleItems, {
+        focusedOnly: !focusMode && !hasNarrowingFilter && filters.scope === 'focused',
+      }),
+    [visibleItems, focusMode, hasNarrowingFilter, filters.scope]
+  )
 
   const flatVisibleItems = useMemo(() => {
-    const list: PulseUpdate[] = []
+    const out: PulseUpdate[] = []
     for (const g of grouped) {
       const isOpen =
         g.key === 'overdue'
@@ -434,800 +203,699 @@ export default function App() {
                 : true
       if (!isOpen) continue
       const showAllInGroup = Boolean(expandedCaps[g.key]) || g.items.length <= GROUP_CAP
-      const sliced = showAllInGroup ? g.items : g.items.slice(0, GROUP_CAP)
-      list.push(...sliced)
+      const slice = showAllInGroup ? g.items : g.items.slice(0, GROUP_CAP)
+      out.push(...slice)
     }
-    return list
+    return out
   }, [grouped, collapsePrefs, expandedCaps])
 
-  const handleStatusChange = useCallback(
-    async (id: string, nextStatus: UpdateStatus) => {
-      setUpdates((prev) =>
-        prev.map((u) =>
-          u.id === id
-            ? {
-                ...u,
-                status: nextStatus,
-                acknowledged_at: nextStatus === 'active' ? null : u.acknowledged_at,
-                lifecycle: nextStatus === 'done' ? 'past' : u.lifecycle,
-              }
-            : u
-        )
-      )
+  const updateFilters = useCallback((patch: Partial<FilterState>) => {
+    setFilters((prev) => ({ ...prev, ...patch }))
+  }, [])
+
+  const clearAllFilters = useCallback(() => {
+    setFilters(DEFAULT_FILTERS)
+    setFocusMode(false)
+  }, [])
+
+  const handleSyncNow = useCallback(
+    async (overrideWorkspace?: LocalWorkspace) => {
+      const targetWs = overrideWorkspace || workspace
+      if (
+        !targetWs.telegram.apiId ||
+        !targetWs.telegram.apiHash ||
+        !targetWs.telegram.sessionString
+      ) {
+        setConnectionsModal({ open: true, tab: 'telegram' })
+        showToast('Connect Telegram first to sync group messages.')
+        return
+      }
+      if (!targetWs.geminiApiKey.trim()) {
+        setConnectionsModal({ open: true, tab: 'gemini' })
+        showToast('Add your Gemini API key first.')
+        return
+      }
+      const enabledGroups = targetWs.groups.filter((g) => g.enabled)
+      if (enabledGroups.length === 0) {
+        setConnectionsModal({ open: true, tab: 'groups' })
+        showToast('Select at least one Telegram group to monitor.')
+        return
+      }
+
+      setSyncing(true)
       try {
-        const res = await apiFetch(`/api/updates/${id}`, {
-          method: 'PATCH',
+        const openItems = targetWs.updates
+          .filter((u) => !u.dismissed_at && u.status !== 'done')
+          .map((u) => ({
+            id: u.id,
+            kind: u.kind,
+            subject: u.subject,
+            due_date: u.due_date,
+            due_time: u.due_time,
+            title: u.title,
+          }))
+
+        const res = await fetch('/api/sync', {
+          method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: nextStatus }),
+          body: JSON.stringify({
+            api_id: targetWs.telegram.apiId,
+            api_hash: targetWs.telegram.apiHash,
+            session_string: targetWs.telegram.sessionString,
+            gemini_api_key: targetWs.geminiApiKey.trim(),
+            groups: targetWs.groups.map((g) => ({
+              chat_id: g.chat_id,
+              title: g.title,
+              enabled: g.enabled,
+              last_msg_id: g.last_msg_id || 0,
+              last_batch_tail: g.last_batch_tail || [],
+            })),
+            open_items: openItems,
+            timezone: targetWs.timezone || 'Asia/Kolkata',
+          }),
         })
-        if (!res.ok) throw new Error('Update failed')
-        fetchData()
-      } catch {
-        fetchData()
-        showToast('Could not save status change')
+
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          throw new Error(data.detail || data.message || 'Telegram sync failed')
+        }
+
+        const syncRes = data as StatelessSyncResponse
+        updateWorkspace((prev) => mergeSyncResponse(prev, syncRes))
+        showToast(
+          `Synced ${syncRes.items.length} item(s) across ${syncRes.groups_synced} group(s).`
+        )
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Sync failed'
+        updateWorkspace((prev) => ({
+          ...prev,
+          lastError: msg,
+          lastSyncStatus: 'Sync failed',
+        }))
+        showToast(msg)
+      } finally {
+        setSyncing(false)
       }
     },
-    [fetchData, showToast]
+    [workspace, updateWorkspace, showToast]
+  )
+
+  const handleAddPersonalTodo = useCallback(
+    async (payload: { title: string; due_date: string | null; due_time: string | null }) => {
+      const targetSection = section === 'all' ? 'academic' : section
+      const item = createPersonalTodoItem({
+        title: payload.title,
+        due_date: payload.due_date,
+        due_time: payload.due_time,
+        section: targetSection,
+      })
+      updateWorkspace((prev) => ({
+        ...prev,
+        updates: [item, ...prev.updates],
+      }))
+      showToast(`Added "${item.title}"`)
+    },
+    [section, updateWorkspace, showToast]
+  )
+
+  const handleStatusChange = useCallback(
+    (id: string, nextStatus: UpdateStatus) => {
+      updateWorkspace((prev) => ({
+        ...prev,
+        updates: prev.updates.map((u) =>
+          u.id === id ? { ...u, status: nextStatus, edited_by_user: true } : u
+        ),
+      }))
+    },
+    [updateWorkspace]
   )
 
   const handleAcknowledge = useCallback(
-    async (id: string) => {
-      setUpdates((prev) =>
-        prev.map((u) => (u.id === id ? { ...u, acknowledged_at: new Date().toISOString(), lifecycle: 'past' } : u))
-      )
-      try {
-        const res = await apiFetch(`/api/updates/${id}/acknowledge`, { method: 'POST' })
-        if (!res.ok) throw new Error('Acknowledge failed')
-        fetchData()
-      } catch {
-        fetchData()
-        showToast('Could not acknowledge item')
-      }
+    (id: string) => {
+      const nowIso = new Date().toISOString()
+      updateWorkspace((prev) => ({
+        ...prev,
+        updates: prev.updates.map((u) =>
+          u.id === id ? { ...u, acknowledged_at: nowIso } : u
+        ),
+      }))
     },
-    [fetchData, showToast]
+    [updateWorkspace]
+  )
+
+  const handleKeepPinned = useCallback(
+    (id: string) => {
+      const nowIso = new Date().toISOString()
+      updateWorkspace((prev) => ({
+        ...prev,
+        updates: prev.updates.map((u) =>
+          u.id === id
+            ? { ...u, status: 'pinned', acknowledged_at: nowIso, edited_by_user: true }
+            : u
+        ),
+      }))
+      showToast('Kept pinned to your board.')
+    },
+    [updateWorkspace, showToast]
   )
 
   const handleDismiss = useCallback(
-    async (item: PulseUpdate) => {
-      setUpdates((prev) => prev.filter((u) => u.id !== item.id))
-      try {
-        const res = await apiFetch(`/api/updates/${item.id}`, { method: 'DELETE' })
-        if (!res.ok) throw new Error('Dismiss failed')
-        fetchData()
-        showToast(`Dismissed "${item.title}"`, async () => {
-          await apiFetch(`/api/updates/${item.id}/restore`, { method: 'POST' })
-          fetchData()
-        })
-      } catch {
-        fetchData()
-        showToast('Could not dismiss item')
-      }
+    (item: PulseUpdate) => {
+      const nowIso = new Date().toISOString()
+      updateWorkspace((prev) => ({
+        ...prev,
+        updates: prev.updates.map((u) =>
+          u.id === item.id ? { ...u, dismissed_at: nowIso } : u
+        ),
+      }))
+      showToast(`Dismissed "${item.title}"`, item)
     },
-    [fetchData, showToast]
+    [updateWorkspace, showToast]
   )
 
-  async function handleEditSave(id: string, fields: EditFieldsPayload) {
-    const res = await apiFetch(`/api/updates/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(fields),
-    })
-    if (!res.ok) {
-      showToast('Could not save edits')
-      return
-    }
-    showToast('Changes saved (protected from re-sync)')
-    await fetchData()
-  }
+  const handleUndoDismiss = useCallback(
+    (item: PulseUpdate) => {
+      updateWorkspace((prev) => ({
+        ...prev,
+        updates: prev.updates.map((u) =>
+          u.id === item.id ? { ...u, dismissed_at: null } : u
+        ),
+      }))
+      setToast(null)
+    },
+    [updateWorkspace]
+  )
 
-  async function handleAcceptSuggestion(id: string) {
-    const res = await apiFetch(`/api/updates/${id}/accept-suggestion`, { method: 'POST' })
-    if (res.ok) {
-      showToast('Accepted update')
-      fetchData()
-    }
-  }
+  const handleEditSave = useCallback(
+    async (id: string, fields: EditFieldsPayload) => {
+      const nowIso = new Date().toISOString()
+      updateWorkspace((prev) => ({
+        ...prev,
+        updates: prev.updates.map((u) => {
+          if (u.id !== id) return u
+          const changed =
+            u.title !== fields.title ||
+            u.due_date !== fields.due_date ||
+            u.due_time !== fields.due_time
+          const history = changed
+            ? [
+                ...u.history,
+                {
+                  changed_at: nowIso,
+                  note: 'Edited manually',
+                  old_title: u.title,
+                  old_due_date: u.due_date,
+                  old_due_time: u.due_time,
+                  new_due_date: fields.due_date,
+                  new_due_time: fields.due_time,
+                },
+              ]
+            : u.history
+          return {
+            ...u,
+            title: fields.title,
+            due_date: fields.due_date,
+            due_time: fields.due_time,
+            event_date: fields.due_date,
+            section: fields.section,
+            kind: fields.kind,
+            subject: fields.subject,
+            edited_by_user: true,
+            history,
+          }
+        }),
+      }))
+      showToast('Saved changes')
+    },
+    [updateWorkspace, showToast]
+  )
 
-  async function handleIgnoreSuggestion(id: string) {
-    const res = await apiFetch(`/api/updates/${id}/ignore-suggestion`, { method: 'POST' })
-    if (res.ok) fetchData()
-  }
+  const handleAcceptSuggestion = useCallback(
+    (id: string) => {
+      const nowIso = new Date().toISOString()
+      updateWorkspace((prev) => ({
+        ...prev,
+        updates: prev.updates.map((u) => {
+          if (u.id !== id || !u.suggested_change) return u
+          const s = u.suggested_change
+          return {
+            ...u,
+            title: s.title,
+            summary: s.summary,
+            due_date: s.due_date,
+            due_time: s.due_time,
+            event_date: s.due_date,
+            urgency: s.urgency,
+            history: [
+              ...u.history,
+              {
+                changed_at: nowIso,
+                note: s.note || 'Accepted updated message change',
+                old_due_date: u.due_date,
+                old_due_time: u.due_time,
+                new_due_date: s.due_date,
+                new_due_time: s.due_time,
+                source_msg_id: s.source_msg_id,
+              },
+            ],
+            suggested_change: null,
+            edited_by_user: true,
+          }
+        }),
+      }))
+      showToast('Applied suggested update.')
+    },
+    [updateWorkspace, showToast]
+  )
 
-  async function handleKeepPinned(id: string) {
-    const res = await apiFetch(`/api/updates/${id}/keep-pinned`, { method: 'POST' })
-    if (res.ok) {
-      showToast('Kept pinned for another 30 days')
-      fetchData()
-    }
-  }
+  const handleIgnoreSuggestion = useCallback(
+    (id: string) => {
+      updateWorkspace((prev) => ({
+        ...prev,
+        updates: prev.updates.map((u) =>
+          u.id === id ? { ...u, suggested_change: null } : u
+        ),
+      }))
+    },
+    [updateWorkspace]
+  )
 
-  async function handleAddPersonalTodo(payload: {
-    title: string
-    due_date: string | null
-    due_time: string | null
-  }) {
-    const targetSec = section === 'all' ? 'academic' : section
-    const res = await apiFetch('/api/updates/personal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...payload,
-        section: targetSec,
-        subject: 'Personal',
+  const handleReorderBucket = useCallback(
+    (bucketItems: PulseUpdate[], draggedId: string, targetId: string) => {
+      if (draggedId === targetId) return
+      const fromIdx = bucketItems.findIndex((x) => x.id === draggedId)
+      const toIdx = bucketItems.findIndex((x) => x.id === targetId)
+      if (fromIdx === -1 || toIdx === -1) return
+
+      const reordered = [...bucketItems]
+      const [moved] = reordered.splice(fromIdx, 1)
+      reordered.splice(toIdx, 0, moved)
+
+      const orderMap = new Map<string, number>()
+      reordered.forEach((item, idx) => orderMap.set(item.id, (idx + 1) * 10))
+
+      updateWorkspace((prev) => ({
+        ...prev,
+        updates: prev.updates.map((u) =>
+          orderMap.has(u.id) ? { ...u, manual_order: orderMap.get(u.id)! } : u
+        ),
+      }))
+    },
+    [updateWorkspace]
+  )
+
+  const handleDismissOldOverdue = useCallback(() => {
+    const now = new Date()
+    const todayIso = formatIsoInTz(now, timezone)
+    const nowIso = now.toISOString()
+    let count = 0
+    updateWorkspace((prev) => ({
+      ...prev,
+      updates: prev.updates.map((u) => {
+        if (!u.dismissed_at && u.kind === 'deadline' && u.status !== 'done' && u.due_date) {
+          if (daysBetweenIso(todayIso, u.due_date) >= 14) {
+            count += 1
+            return { ...u, dismissed_at: nowIso }
+          }
+        }
+        return u
       }),
-    })
-    if (!res.ok) {
-      showToast('Could not add todo')
-      return
+    }))
+    if (count > 0) {
+      showToast(`Dismissed ${count} old overdue item(s).`)
     }
-    showToast('Personal todo added')
-    await fetchData()
-  }
+  }, [timezone, updateWorkspace, showToast])
 
-  async function handleReorderBucket(bucketItems: PulseUpdate[], fromId: string, toId: string) {
-    if (fromId === toId) return
-    const fromIdx = bucketItems.findIndex((i) => i.id === fromId)
-    const toIdx = bucketItems.findIndex((i) => i.id === toId)
-    if (fromIdx === -1 || toIdx === -1) return
+  const handleClearPast = useCallback(() => {
+    const nowIso = new Date().toISOString()
+    const pastIds = new Set(items.filter((u) => u.lifecycle === 'past').map((u) => u.id))
+    if (pastIds.size === 0) return
+    updateWorkspace((prev) => ({
+      ...prev,
+      updates: prev.updates.map((u) =>
+        pastIds.has(u.id) ? { ...u, dismissed_at: nowIso } : u
+      ),
+    }))
+    showToast(`Cleared ${pastIds.size} past item(s).`)
+  }, [items, updateWorkspace, showToast])
 
-    const reordered = [...bucketItems]
-    const [moved] = reordered.splice(fromIdx, 1)
-    reordered.splice(toIdx, 0, moved)
+  const handleMarkNewSeen = useCallback(() => {
+    updateWorkspace((prev) => ({
+      ...prev,
+      lastVisitAt: new Date().toISOString(),
+    }))
+  }, [updateWorkspace])
 
-    const orderedIds = reordered.map((i) => i.id)
-    setUpdates((prev) => {
-      const orderMap = new Map(orderedIds.map((id, idx) => [id, idx]))
-      return prev.map((u) => (orderMap.has(u.id) ? { ...u, manual_order: orderMap.get(u.id)! } : u))
-    })
-
-    await apiFetch('/api/updates/reorder', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ordered_ids: orderedIds }),
-    })
-    fetchData()
-  }
-
-  async function handleClearPast() {
-    const q = new URLSearchParams()
-    if (section !== 'all') q.set('section', section)
-    if (filters.groupId) q.set('group_id', String(filters.groupId))
-    const qs = q.toString()
-    const res = await apiFetch(`/api/updates/clear-past${qs ? `?${qs}` : ''}`, { method: 'POST' })
-    if (!res.ok) return
-    const data = await res.json()
-    await fetchData()
-    if (data.count > 0 && Array.isArray(data.cleared_ids)) {
-      showToast(`Cleared ${data.count} past items`, async () => {
-        await apiFetch('/api/updates/restore-many', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ids: data.cleared_ids }),
-        })
-        fetchData()
-      })
-    }
-  }
-
-  async function handleDismissOldOverdue() {
-    const q = new URLSearchParams({ days: '14' })
-    if (section !== 'all') q.set('section', section)
-    if (filters.groupId) q.set('group_id', String(filters.groupId))
-    const res = await apiFetch(`/api/updates/dismiss-old-overdue?${q.toString()}`, { method: 'POST' })
-    if (!res.ok) return
-    const data = await res.json()
-    await fetchData()
-    if (data.count > 0 && Array.isArray(data.cleared_ids)) {
-      showToast(`Dismissed ${data.count} old overdue items (14d+)`, async () => {
-        await apiFetch('/api/updates/restore-many', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ids: data.cleared_ids }),
-        })
-        fetchData()
-      })
-    }
-  }
-
-  const activeSyncJobStatus = statusInfo?.sync_job?.status
-  const isSyncBusy = syncing || activeSyncJobStatus === 'queued' || activeSyncJobStatus === 'running'
-
-  useEffect(() => {
-    if (!authInfo.authenticated || recoveryPending) return
-    if (activeSyncJobStatus !== 'queued' && activeSyncJobStatus !== 'running') return
-    const interval = window.setInterval(() => {
-      fetchData()
-    }, 2500)
-    const cap = window.setTimeout(() => {
-      window.clearInterval(interval)
-    }, 120000)
-    return () => {
-      window.clearInterval(interval)
-      window.clearTimeout(cap)
-    }
-  }, [authInfo.authenticated, recoveryPending, activeSyncJobStatus, fetchData])
-
-  const handleSyncNow = useCallback(async () => {
-    setSyncing(true)
-    try {
-      const res = await apiFetch('/api/sync', { method: 'POST' })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        showToast(data.message || data.detail || 'Sync failed')
-        await fetchData()
-        return
+  function toggleGroupOpen(key: string, currentOpen: boolean) {
+    setCollapsePrefs((prev) => {
+      const next = { ...prev, [key]: !currentOpen }
+      try {
+        localStorage.setItem('gist_collapse_prefs', JSON.stringify(next))
+      } catch {
+        // Ignore storage quota errors
       }
-      const st = data.status || data.job?.status || 'queued'
-      showToast(
-        st === 'running'
-          ? 'Sync is already running in the background…'
-          : 'Sync queued — updating in the background…'
-      )
-      await fetchData()
-    } catch {
-      showToast('Backend unreachable')
-    } finally {
-      setSyncing(false)
-    }
-  }, [fetchData, showToast])
-
-  async function handleLogout() {
-    const client = getSupabaseClient()
-    if (client) {
-      await client.auth.signOut().catch(() => {})
-    }
-    recoveryPendingRef.current = false
-    setRecoveryPending(false)
-    setAuthError(null)
-    setAuthNotice(null)
-    setUpdates([])
-    setStatusInfo(null)
-    setAuthInfo({ authenticated: false })
+      return next
+    })
   }
 
-  // Keyboard shortcuts: Cmd/Ctrl+K palette, / search, j/k navigate, Enter/Space expand, x done/ack, e edit
+  function handleToggleAnalogClock() {
+    setAnalogClockEnabled((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem('gist_analog_clock', next ? '1' : '0')
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next
+    })
+  }
+
+  // Global keyboard navigation & shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      const inInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        setPaletteOpen((v) => !v)
+        setPaletteOpen((open) => !open)
         return
       }
 
-      const tag = (document.activeElement as HTMLElement | null)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
-        if (e.key === 'Escape') (document.activeElement as HTMLElement).blur()
-        return
-      }
+      if (inInput || connectionsModal.open || settingsOpen || paletteOpen) return
 
       if (e.key === '/') {
         e.preventDefault()
         searchRef.current?.focus()
-        return
-      }
-      if (flatVisibleItems.length === 0) return
-
-      if (e.key === 'j') {
-        e.preventDefault()
-        setFocusedIndex((prev) => Math.min(flatVisibleItems.length - 1, prev + 1))
-      } else if (e.key === 'k') {
-        e.preventDefault()
-        setFocusedIndex((prev) => Math.max(0, prev - 1))
-      } else if (focusedIndex >= 0 && focusedIndex < flatVisibleItems.length) {
-        const target = flatVisibleItems[focusedIndex]
-        if (e.key === 'Enter' || e.key === ' ') {
-          const rowEl = document.querySelector(`[data-update-id="${target.id}"] button[aria-expanded]`) as HTMLButtonElement | null
-          if (rowEl) {
-            e.preventDefault()
-            rowEl.click()
-          }
-        } else if (e.key === 'x') {
+      } else if (e.key.toLowerCase() === 'n') {
+        const quickAddInput = document.querySelector<HTMLInputElement>(
+          'input[aria-label="Add a personal todo"]'
+        )
+        if (quickAddInput) {
           e.preventDefault()
-          if (target.kind === 'info') {
-            handleAcknowledge(target.id)
-          } else {
-            handleStatusChange(target.id, target.status === 'done' ? 'active' : 'done')
-          }
-        } else if (e.key === 'e') {
-          e.preventDefault()
-          setEditTrigger((n) => n + 1)
+          quickAddInput.focus()
         }
+      } else if (e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        void handleSyncNow()
+      } else if (e.key === 'ArrowDown' || e.key.toLowerCase() === 'j') {
+        if (flatVisibleItems.length === 0) return
+        e.preventDefault()
+        setFocusedIndex((prev) => Math.min(prev + 1, flatVisibleItems.length - 1))
+      } else if (e.key === 'ArrowUp' || e.key.toLowerCase() === 'k') {
+        if (flatVisibleItems.length === 0) return
+        e.preventDefault()
+        setFocusedIndex((prev) => Math.max(prev - 1, 0))
+      } else if (e.key.toLowerCase() === 'e' && focusedIndex >= 0) {
+        e.preventDefault()
+        setEditTrigger((t) => t + 1)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [flatVisibleItems, focusedIndex, handleAcknowledge, handleStatusChange])
+  }, [
+    connectionsModal.open,
+    settingsOpen,
+    paletteOpen,
+    flatVisibleItems.length,
+    focusedIndex,
+    handleSyncNow,
+  ])
 
-  const currentMeta = SECTION_META.find((s) => s.key === section) || SECTION_META[0]
-  const timezone = statusInfo?.timezone || 'Asia/Kolkata'
-  const enabledGroupsCount = (statusInfo?.monitored_groups || []).filter((g) => g.enabled).length
-  const showGroupBadges = enabledGroupsCount > 1
-  const needsSetup =
-    statusInfo !== null &&
-    (!statusInfo.telegram_configured || !statusInfo.gemini_configured || enabledGroupsCount === 0)
-
-  if (authLoading) {
-    return (
-      <div className="min-h-screen w-full flex items-center justify-center p-6">
-        <div className="rounded-2xl glass-panel px-5 py-3 text-[13.5px] font-medium text-[#334155]">
-          Loading Gist…
-        </div>
-      </div>
-    )
-  }
-
-  if (!authInfo.authenticated || recoveryPending) {
-    return (
-      <AuthScreen
-        initialMode={authMode}
-        initialNotice={authNotice}
-        initialError={authError}
-        onPasswordResetComplete={() => {
-          recoveryPendingRef.current = false
-          setRecoveryPending(false)
-          setAuthMode('signin')
-          setAuthError(null)
-          setAuthNotice(null)
-          window.history.replaceState(null, '', '/')
-          showToast('Password updated')
-        }}
-        onAuthenticated={() => {
-          setLoading(true)
-          setAuthError(null)
-          setAuthInfo({ authenticated: true })
-        }}
-      />
-    )
-  }
-
-  const plannerPanel = (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between text-[13px] text-[#475569]">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="font-semibold text-[#111827]">Gist</span>
-          <span>·</span>
-          <span className="font-medium text-[#475569] truncate">
-            {statusInfo?.group_title || 'Workspace'}
-          </span>
-        </div>
-      </div>
-
-      {/* Single Section Nav inside Planner Column */}
-      <div>
-        <h2 className="text-[20px] font-semibold tracking-tight text-[#111827] mb-2.5">
-          Planner
-        </h2>
-        <nav aria-label="Dashboard sections" className="space-y-1">
-          {SECTION_META.map((item) => {
-            const Icon = item.icon
-            const active = section === item.key
-            const totalVal = counts[item.key]
-            const visibleInView = updates.filter((u) => u.lifecycle !== 'past').length
-            const badgeText =
-              active && (hasAnyActiveFilter || filters.scope === 'focused') && visibleInView !== totalVal
-                ? `${visibleInView} of ${totalVal}`
-                : null
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setSection(item.key)}
-                aria-current={active ? 'page' : undefined}
-                className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-xl text-[13.5px] font-medium transition-[background-color,border-color,color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer ${
-                  active
-                    ? 'glass-card text-[#111827]'
-                    : 'border border-transparent text-[#334155] hover:bg-white/60 hover:text-[#111827]'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 truncate">
-                  <Icon className="w-4 h-4 shrink-0 text-[#475569]" aria-hidden="true" />
-                  <span className="truncate">{item.label}</span>
-                </span>
-
-                <span className="flex items-center gap-1.5 shrink-0">
-                  <span
-                    className={`min-w-[24px] h-[22px] px-1.5 rounded-md font-mono text-[12px] flex items-center justify-center ${
-                      active ? 'bg-[#E5EDF5] text-[#111827] font-semibold' : 'bg-[#E9EFF6] text-[#475569]'
-                    }`}
-                  >
-                    {badgeText ?? <CountUp value={totalVal} />}
-                  </span>
-                  {active && <ChevronRight className="w-3.5 h-3.5 text-[#475569]" aria-hidden="true" />}
-                </span>
-              </button>
-            )
-          })}
-        </nav>
-      </div>
-
-      {/* Today Analog Clock Card (default) or Compact Summary */}
-      {showAnalogClock ? (
-        <AnalogClockCard
-          timezone={timezone}
-          overdueCount={counts.overdue}
-          dueTodayCount={counts.due_today}
-          urgentCount={counts.urgent}
-          onFilterOverdue={() => {
-            setSection('academic')
-            updateFilters({ scope: 'focused', selectedDate: null, urgentOnly: false })
-          }}
-          onFilterToday={() => {
-            const todayIso = new Intl.DateTimeFormat('en-CA', {
-              timeZone: timezone,
-              year: 'numeric',
-              month: '2-digit',
-              day: '2-digit',
-            }).format(new Date())
-            updateFilters({ selectedDate: todayIso })
-          }}
-          onFilterUrgent={() => {
-            updateFilters({ urgentOnly: true })
-          }}
-        />
-      ) : (
-        <TodaySummaryCard
-          timezone={timezone}
-          overdueCount={counts.overdue}
-          dueTodayCount={counts.due_today}
-          urgentCount={counts.urgent}
-          onFilterOverdue={() => {
-            setSection('academic')
-            updateFilters({ scope: 'focused', selectedDate: null, urgentOnly: false })
-          }}
-          onFilterToday={() => {
-            const todayIso = new Intl.DateTimeFormat('en-CA', {
-              timeZone: timezone,
-              year: 'numeric',
-              month: '2-digit',
-              day: '2-digit',
-            }).format(new Date())
-            updateFilters({ selectedDate: todayIso })
-          }}
-          onFilterUrgent={() => {
-            updateFilters({ urgentOnly: true })
-          }}
-        />
-      )}
-
-      {/* Interactive Mini Calendar */}
-      <MiniCalendarCard
-        timezone={timezone}
-        selectedDate={filters.selectedDate}
-        dateMeta={counts.date_meta}
-        undatedCount={counts.undated}
-        onSelectDate={(iso) => updateFilters({ selectedDate: iso })}
-      />
-    </div>
-  )
+  const showGroupBadges = (statusInfo?.monitored_groups_count || 0) > 1
+  const setupIncomplete =
+    !statusInfo.telegram_configured ||
+    !statusInfo.gemini_configured ||
+    statusInfo.monitored_groups_count === 0
 
   return (
-    <div className="min-h-screen w-full overflow-x-hidden p-2 pb-20 min-[900px]:h-dvh min-[900px]:overflow-hidden min-[900px]:p-3 min-[900px]:flex min-[900px]:items-stretch">
-      {/* Main Glass Shell */}
-      <div className="w-full min-w-0 min-[900px]:h-full overflow-hidden rounded-[24px] glass-shell p-2.5 sm:p-3.5 flex flex-col min-[900px]:flex-row gap-3.5">
-        {/* Slim 62px Utility Icon Rail (>=900px) — no duplicate section nav */}
-        <aside
-          aria-label="Workspace utilities"
-          className="hidden min-[900px]:flex flex-col items-center justify-between w-[62px] shrink-0 rounded-[20px] glass-card py-3 h-full"
-        >
-          <div className="flex flex-col items-center gap-2.5">
-            <button
-              type="button"
-              title="Planner view"
-              aria-label="Planner view"
-              onClick={() => setFocusMode(false)}
-              className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer ${
-                !focusMode
-                  ? 'bg-[#111827] text-white shadow-xs'
-                  : 'text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827]'
-              }`}
-            >
-              <CalendarRange className="w-[18px] h-[18px]" />
-            </button>
-
-            <button
-              type="button"
-              title="Sync Telegram group now"
-              aria-label="Sync Telegram group now"
-              onClick={handleSyncNow}
-              className="w-10 h-10 rounded-xl flex items-center justify-center text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
-            >
-              <RefreshCw className={`w-[18px] h-[18px] ${isSyncBusy ? 'animate-spin' : ''}`} />
-            </button>
-
-            <button
-              type="button"
-              title="Quick search (⌘K)"
-              aria-label="Open quick search"
-              onClick={() => setPaletteOpen(true)}
-              className="w-10 h-10 rounded-xl flex items-center justify-center text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
-            >
-              <Search className="w-[18px] h-[18px]" />
-            </button>
-
-            <button
-              type="button"
-              title="Connections & Group chats"
-              aria-label="Manage Telegram & Gemini connections"
-              onClick={() => setConnectionsOpen(true)}
-              className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer ${
-                needsSetup
-                  ? 'bg-[#FEF3C7] text-[#B45309]'
-                  : 'text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827]'
-              }`}
-            >
-              <Link2 className="w-[18px] h-[18px]" />
-              {needsSetup && (
-                <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#D97706]" />
-              )}
-            </button>
-          </div>
-
-          <button
-            type="button"
-            title="Settings"
-            aria-label="Open settings"
-            onClick={() => setSettingsOpen(true)}
-            className="w-10 h-10 rounded-xl flex items-center justify-center text-[#475569] hover:bg-[#EEF2F6] hover:text-[#111827] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
-          >
-            <Settings className="w-[18px] h-[18px]" />
-          </button>
-        </aside>
-
-        {/* Desktop Planner Sidebar (>=900px, hidden in Focus mode) */}
-        {!focusMode && (
-          <aside className="hidden min-[900px]:flex w-[300px] shrink-0 flex-col px-1 py-0.5 h-full overflow-y-auto">
-            {plannerPanel}
-          </aside>
-        )}
-
-        {/* Mobile (<900px) Collapsible Top Sheet */}
-        {!focusMode && (
-          <div className="min-[900px]:hidden">
-            <button
-              type="button"
-              aria-expanded={mobilePlannerOpen}
-              onClick={() => setMobilePlannerOpen((v) => !v)}
-              className="w-full min-h-[44px] rounded-xl glass-card px-3.5 py-2 flex items-center justify-between text-[13.5px] font-medium text-[#111827] cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-[#475569]" />
-                <span>
-                  {statusInfo?.group_title || "Batch '26"} · {counts.overdue} overdue · {counts.due_today} today
-                </span>
-              </span>
-              <ChevronDown
-                className={`w-4 h-4 text-[#475569] transition-transform ${
-                  mobilePlannerOpen ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
-
-            {mobilePlannerOpen && (
-              <div className="mt-2 rounded-[20px] glass-panel p-3">
-                {plannerPanel}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Main Frosted Workspace */}
-        <main className="flex-1 w-full min-w-0 min-[900px]:h-full min-[900px]:min-h-0 overflow-hidden rounded-[24px] glass-panel p-3.5 sm:p-5 lg:p-6 flex flex-col">
-          {/* Header Row */}
-          <header className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E2E8F0]">
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-[20px] font-semibold tracking-tight text-[#111827]">
-                  {focusMode ? 'Focus Mode · Overdue & Today' : currentMeta.label}
-                </h1>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-[#475569] mt-0.5">
-                <span>
-                  {focusMode
-                    ? 'Distraction-free view showing only Overdue and Today'
-                    : currentMeta.subtitle}
-                </span>
-                {statusInfo && (
-                  <span className="font-mono text-[12px] text-[#334155]">
-                    ·{' '}
-                    {statusInfo.last_synced_at
-                      ? `Synced ${formatRelativeAge(statusInfo.last_synced_at)}`
-                      : statusInfo.last_sync_status}
-                    {statusInfo.new_since_last_visit > 0 && ` · ${statusInfo.new_since_last_visit} new`}
+    <div className="min-h-screen min-[900px]:h-full w-full p-2.5 sm:p-4 lg:p-6">
+      <div className="mx-auto flex h-full max-w-[1440px] flex-col gap-4 rounded-[28px] glass-shell p-3 sm:p-4 lg:grid lg:grid-cols-[310px_minmax(0,1fr)] lg:gap-5">
+        {/* Left Sidebar */}
+        <aside className="flex flex-col gap-3.5 min-[900px]:min-h-0 min-[900px]:overflow-y-auto lg:pr-1">
+          {/* Brand & Workspace Header */}
+          <div className="rounded-[20px] glass-card px-4 py-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#111827] text-white">
+                    <Sparkles className="h-3.5 w-3.5" />
                   </span>
-                )}
+                  <h1 className="truncate text-[16px] font-bold tracking-tight text-[#111827]">
+                    Gist
+                  </h1>
+                </div>
+                <p className="mt-1 truncate text-[11.5px] text-[#64748B]">
+                  {statusInfo.group_title || 'Telegram Planner'} · Local Browser
+                </p>
               </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setConnectionsOpen(true)}
-                className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-[12.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer ${
-                  needsSetup
-                    ? 'bg-[#FFFBEB] border-[#F59E0B]/70 text-[#B45309] hover:bg-[#FEF3C7]'
-                    : 'bg-white/90 border-[#CBD5E1] text-[#334155] hover:text-[#111827] hover:bg-white'
-                }`}
-              >
-                <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>
-                  {needsSetup
-                    ? 'Connect setup'
-                    : enabledGroupsCount === 1
-                      ? '1 group'
-                      : `${enabledGroupsCount} groups`}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                disabled={isSyncBusy}
-                onClick={handleSyncNow}
-                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-[#111827] px-3.5 py-2 text-[13px] font-medium text-white hover:bg-[#1E293B] active:scale-[0.97] disabled:opacity-60 transition-[background-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isSyncBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
-                {activeSyncJobStatus === 'queued'
-                  ? 'Queued…'
-                  : isSyncBusy
-                    ? 'Syncing…'
-                    : 'Sync now'}
-              </button>
-
-              <button
-                type="button"
-                aria-label="Open settings"
-                onClick={() => setSettingsOpen(true)}
-                className="w-10 h-10 rounded-xl bg-white/90 border border-[#CBD5E1] text-[#334155] hover:text-[#111827] hover:bg-white active:scale-95 flex items-center justify-center transition-[background-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
-              >
-                <Settings className="w-4 h-4" />
-              </button>
-            </div>
-          </header>
-
-          {(activeSyncJobStatus === 'queued' || activeSyncJobStatus === 'running') && (
-            <div
-              role="status"
-              className="mt-3 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] px-3.5 py-2 text-[12.5px] font-medium text-[#1D4ED8] flex items-center gap-2"
-            >
-              <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-              <span>
-                {activeSyncJobStatus === 'queued'
-                  ? 'Sync queued — waiting for worker…'
-                  : 'Sync running in background — fetching latest group messages…'}
-              </span>
-            </div>
-          )}
-
-          {(statusInfo?.telegram_status === 'needs_reauth' || activeSyncJobStatus === 'needs_reauth') && (
-            <div
-              role="alert"
-              className="mt-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-[13px] text-[#991B1B] flex items-center justify-between gap-2"
-            >
-              <span>
-                Telegram session expired or was revoked. Reconnect Telegram in Connections to resume sync.
-              </span>
-              <button
-                type="button"
-                onClick={() => setConnectionsOpen(true)}
-                className="shrink-0 rounded-lg bg-white border border-[#FCA5A5] px-2.5 py-1 text-[12px] font-medium text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
-              >
-                Reconnect Telegram
-              </button>
-            </div>
-          )}
-
-          {(activeSyncJobStatus === 'quota_reached' || (statusInfo && statusInfo.gemini_quota_pct >= 100)) && (
-            <div
-              role="status"
-              className="mt-3 rounded-xl bg-[#FFFBEB] border border-[#F59E0B]/70 px-3.5 py-2.5 text-[12.5px] font-medium text-[#B45309] flex items-center gap-2"
-            >
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>
-                Daily Gemini quota reached ({statusInfo?.gemini_quota_pct ?? 100}% used). Sync paused until tomorrow.
-              </span>
-            </div>
-          )}
-
-          {statusInfo?.last_error &&
-            statusInfo?.telegram_status !== 'needs_reauth' &&
-            activeSyncJobStatus !== 'needs_reauth' &&
-            activeSyncJobStatus !== 'quota_reached' && (
-              <div
-                role="alert"
-                className="mt-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-[13px] text-[#991B1B] flex items-center justify-between gap-2"
-              >
-                <span>Last sync failed: {statusInfo.last_error}</span>
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={handleSyncNow}
-                  className="shrink-0 rounded-lg bg-white border border-[#FCA5A5] px-2.5 py-1 text-[12px] font-medium text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
+                  onClick={() => setConnectionsModal({ open: true, tab: 'telegram' })}
+                  title="Connections & API Keys"
+                  aria-label="Open connections"
+                  className="rounded-xl border border-[#DCE5EE] bg-white p-2 text-[#475569] transition hover:border-[#94A3B8] hover:text-[#111827] cursor-pointer"
                 >
-                  Retry
+                  <Link2 className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  title="Settings"
+                  aria-label="Open settings"
+                  className="rounded-xl border border-[#DCE5EE] bg-white p-2 text-[#475569] transition hover:border-[#94A3B8] hover:text-[#111827] cursor-pointer"
+                >
+                  <Settings className="h-4 w-4" />
                 </button>
               </div>
-            )}
-
-          {statusInfo && statusInfo.gemini_quota_pct >= 80 && statusInfo.gemini_quota_pct < 100 && activeSyncJobStatus !== 'quota_reached' && (
-            <div
-              role="status"
-              className="mt-3 rounded-xl bg-[#FFFBEB] border border-[#F59E0B]/60 px-3.5 py-2 text-[12.5px] font-medium text-[#B45309] flex items-center gap-2"
-            >
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>
-                Gemini free tier: {statusInfo.gemini_quota_pct}% used today ({statusInfo.requests_today}/
-                {statusInfo.gemini_daily_limit} requests)
-              </span>
             </div>
-          )}
 
-          {fetchError && (
-            <div
-              role="alert"
-              className="mt-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-[13px] text-[#991B1B] flex items-center justify-between"
-            >
-              <span>{fetchError}</span>
+            {/* Sync Status & Action */}
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#EEF2F6] pt-2.5">
+              <div className="min-w-0 text-[11px] text-[#64748B]">
+                <p className="truncate font-medium text-[#334155]">
+                  {statusInfo.last_sync_status}
+                </p>
+                {statusInfo.last_error && (
+                  <p className="truncate text-[#DC2626]" title={statusInfo.last_error}>
+                    {statusInfo.last_error}
+                  </p>
+                )}
+              </div>
               <button
                 type="button"
-                onClick={fetchData}
-                className="rounded-lg bg-white border border-[#FCA5A5] px-2.5 py-1 text-[12px] font-medium cursor-pointer"
+                onClick={() => void handleSyncNow()}
+                disabled={syncing}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#111827] px-3 py-1.5 text-[12px] font-semibold text-white transition hover:bg-[#1E293B] disabled:opacity-50 cursor-pointer"
               >
-                Retry
+                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                {syncing ? 'Syncing…' : 'Sync'}
               </button>
             </div>
+          </div>
+
+          {/* Clock / Today Card */}
+          {analogClockEnabled ? (
+            <AnalogClockCard
+              timezone={timezone}
+              overdueCount={counts.overdue}
+              dueTodayCount={counts.due_today}
+              urgentCount={counts.urgent}
+              onFilterOverdue={() => {
+                setFocusMode(true)
+                updateFilters({ selectedDate: null, urgentOnly: false })
+              }}
+              onFilterToday={() => {
+                setFocusMode(false)
+                updateFilters({ selectedDate: formatIsoInTz(new Date(), timezone) })
+              }}
+              onFilterUrgent={() => {
+                setFocusMode(false)
+                updateFilters({ urgentOnly: !filters.urgentOnly })
+              }}
+            />
+          ) : (
+            <TodaySummaryCard
+              timezone={timezone}
+              overdueCount={counts.overdue}
+              dueTodayCount={counts.due_today}
+              urgentCount={counts.urgent}
+              onFilterOverdue={() => {
+                setFocusMode(true)
+                updateFilters({ selectedDate: null, urgentOnly: false })
+              }}
+              onFilterToday={() => {
+                setFocusMode(false)
+                updateFilters({ selectedDate: formatIsoInTz(new Date(), timezone) })
+              }}
+              onFilterUrgent={() => {
+                setFocusMode(false)
+                updateFilters({ urgentOnly: !filters.urgentOnly })
+              }}
+            />
           )}
 
-          {needsSetup && !focusMode && (
-            <div className="shrink-0 mt-3 rounded-xl bg-[#F0F7FF] border border-[#BFDBFE] px-3.5 py-2.5 text-[12.5px] text-[#1E3A8A] flex flex-wrap items-center justify-between gap-2">
-              <span>
-                <strong>Finish setup:</strong> add your Gemini API key, connect your Telegram account,
-                and pick group chats to sync live updates.
-              </span>
+          {/* Mini Calendar */}
+          <MiniCalendarCard
+            timezone={timezone}
+            selectedDate={filters.selectedDate}
+            dateMeta={counts.date_meta}
+            undatedCount={counts.undated}
+            onSelectDate={(iso) => updateFilters({ selectedDate: iso, scope: 'all' })}
+          />
+        </aside>
+
+        {/* Main Content */}
+        <main className="flex min-w-0 flex-1 flex-col rounded-[24px] glass-panel p-3.5 sm:p-5 min-[900px]:min-h-0">
+          {/* Top Navigation Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <nav className="flex flex-wrap items-center gap-1.5" aria-label="Sections">
+              {SECTION_TABS.map((t) => {
+                const Icon = t.icon
+                const active = section === t.key
+                const countVal = counts[t.key] ?? 0
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setSection(t.key)}
+                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px] font-semibold transition cursor-pointer ${
+                      active
+                        ? 'bg-[#111827] text-white shadow-sm'
+                        : 'border border-[#DCE5EE] bg-white/85 text-[#334155] hover:bg-white'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{t.label}</span>
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] ${
+                        active ? 'bg-white/20 text-white' : 'bg-[#F1F5F9] text-[#475569]'
+                      }`}
+                    >
+                      <CountUp value={countVal} />
+                    </span>
+                  </button>
+                )
+              })}
+            </nav>
+
+            <div className="flex items-center gap-1.5">
+              {counts.new_since_last_visit > 0 && (
+                <button
+                  type="button"
+                  onClick={handleMarkNewSeen}
+                  className="rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11.5px] font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                >
+                  {counts.new_since_last_visit} new · Mark read
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() => setConnectionsOpen(true)}
-                className="shrink-0 rounded-lg bg-[#111827] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#1E293B] cursor-pointer"
+                onClick={() => setFocusMode((f) => !f)}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] font-semibold transition cursor-pointer ${
+                  focusMode
+                    ? 'border-[#111827] bg-[#111827] text-white'
+                    : 'border-[#DCE5EE] bg-white/90 text-[#334155] hover:bg-white'
+                }`}
               >
-                Open Connections
+                {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                <span>{focusMode ? 'Exit Focus' : 'Today Focus'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                className="hidden sm:inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#DCE5EE] bg-white/90 px-2.5 py-1.5 text-[12px] font-medium text-[#475569] hover:bg-white hover:text-[#111827] cursor-pointer"
+              >
+                <Search className="h-3.5 w-3.5" />
+                <kbd className="font-mono text-[10.5px]">⌘K</kbd>
               </button>
             </div>
-          )}
+          </div>
 
-          {/* Filters & Quick Add */}
-          {!focusMode && (
-            <div className="shrink-0 mt-4 space-y-3">
-              <FilterBar
-                filters={filters}
-                availableSubjects={counts.subjects}
-                availableSenders={counts.senders}
-                availableGroups={statusInfo?.monitored_groups || []}
-                searchRef={searchRef}
-                onChange={updateFilters}
-                onClearAll={clearAllFilters}
-              />
-              <QuickAddInput timezone={timezone} onAddPersonalTodo={handleAddPersonalTodo} />
+          {/* Setup Guide Banner (non-blocking) */}
+          {setupIncomplete && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DCE5EE] bg-white/85 px-4 py-3">
+              <div className="text-[12.5px] text-[#334155]">
+                <span className="font-semibold text-[#111827]">Quick setup:</span> connect your
+                Telegram account, Gemini key, and groups to pull updates automatically — all stored
+                right in your browser.
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setConnectionsModal({ open: true, tab: 'telegram' })}
+                  className={`rounded-lg px-2.5 py-1 text-[11.5px] font-semibold cursor-pointer ${
+                    statusInfo.telegram_configured
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : 'bg-[#111827] text-white'
+                  }`}
+                >
+                  {statusInfo.telegram_configured ? '✓ Telegram' : '1. Telegram'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConnectionsModal({ open: true, tab: 'gemini' })}
+                  className={`rounded-lg px-2.5 py-1 text-[11.5px] font-semibold cursor-pointer ${
+                    statusInfo.gemini_configured
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : 'bg-white border border-[#CBD5E1] text-[#111827] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  {statusInfo.gemini_configured ? '✓ Gemini Key' : '2. Gemini Key'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConnectionsModal({ open: true, tab: 'groups' })}
+                  className={`rounded-lg px-2.5 py-1 text-[11.5px] font-semibold cursor-pointer ${
+                    statusInfo.monitored_groups_count > 0
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : 'bg-white border border-[#CBD5E1] text-[#111827] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  {statusInfo.monitored_groups_count > 0
+                    ? `✓ ${statusInfo.monitored_groups_count} Group(s)`
+                    : '3. Groups'}
+                </button>
+              </div>
             </div>
           )}
 
-          {/* Undo / Status Toast */}
+          {/* Quick-Add + FilterBar */}
+          <div className="mt-3 space-y-2.5">
+            <QuickAddInput timezone={timezone} onAddPersonalTodo={handleAddPersonalTodo} />
+            <FilterBar
+              filters={filters}
+              availableSubjects={counts.subjects}
+              availableSenders={counts.senders}
+              availableGroups={statusInfo.monitored_groups}
+              searchRef={searchRef}
+              onChange={updateFilters}
+              onClearAll={clearAllFilters}
+            />
+          </div>
+
+          {/* Toast */}
           <AnimatePresence>
             {toast && (
               <motion.div
-                role="status"
-                initial={reduced ? { opacity: 1 } : { opacity: 0, y: -6 }}
+                initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={reduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
-                transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
-                className="mt-3 rounded-xl bg-[#1E293B] text-white px-3.5 py-2.5 text-[13px] flex items-center justify-between gap-3"
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
+                className="fixed bottom-5 right-5 z-40"
               >
-                <span>{toast.message}</span>
-                <div className="flex items-center gap-2 shrink-0">
-                  {toast.onUndo && (
+                <div className="flex items-center gap-3 rounded-xl bg-[#111827] px-4 py-2.5 text-[12.5px] font-medium text-white shadow-xl">
+                  <span>{toast.message}</span>
+                  {toast.undoUpdate && (
                     <button
                       type="button"
-                      onClick={async () => {
-                        const fn = toast.onUndo
-                        setToast(null)
-                        if (fn) await fn()
-                      }}
+                      onClick={() => handleUndoDismiss(toast.undoUpdate!)}
                       className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[12px] font-semibold text-[#111827] hover:bg-[#E2E8F0] cursor-pointer"
                     >
                       <RotateCcw className="w-3 h-3" />
@@ -1249,16 +917,7 @@ export default function App() {
 
           {/* Time-based Groups */}
           <div className="mt-4 space-y-5 flex-1 min-[900px]:min-h-0 min-[900px]:overflow-y-auto min-[900px]:pr-1.5 min-[900px]:pb-14">
-            {loading ? (
-              <div className="space-y-2.5" aria-busy="true" aria-label="Loading updates">
-                {[1, 2, 3, 4].map((n) => (
-                  <div
-                    key={n}
-                    className="h-12 rounded-xl bg-white/80 border border-[#E2E8F0] animate-pulse"
-                  />
-                ))}
-              </div>
-            ) : grouped.length === 0 ? (
+            {grouped.length === 0 ? (
               <div className="rounded-[20px] glass-card p-8 text-center space-y-2.5">
                 <p className="text-[15px] font-semibold text-[#111827]">
                   {hasAnyActiveFilter
@@ -1267,7 +926,7 @@ export default function App() {
                       ? 'Nothing overdue or due today'
                       : filters.scope === 'focused'
                         ? "That's everything for the next 7 days."
-                        : 'No updates here yet'}
+                        : 'No updates here yet — add a task above or sync a Telegram group.'}
                 </p>
                 <div className="pt-1 flex flex-wrap justify-center gap-2">
                   {hasAnyActiveFilter && (
@@ -1438,124 +1097,55 @@ export default function App() {
         </main>
       </div>
 
-      {/* Floating Bottom-Right Stacked Utility Buttons (Focus Mode + Command Palette) */}
-      <div className="fixed bottom-18 min-[900px]:bottom-7 right-4 sm:right-6 min-[900px]:right-7 z-30 flex flex-col gap-2">
-        <button
-          type="button"
-          title={focusMode ? 'Exit focus mode' : 'Focus mode (Overdue + Today only)'}
-          aria-label={focusMode ? 'Exit focus mode' : 'Toggle focus mode'}
-          aria-pressed={focusMode}
-          onClick={() => setFocusMode((v) => !v)}
-          className={`w-11 h-11 rounded-2xl glass-card flex items-center justify-center transition-transform duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer ${
-            focusMode ? 'bg-[#111827] text-white' : 'text-[#334155] hover:text-[#111827]'
-          }`}
-        >
-          {focusMode ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-        </button>
-
-        <button
-          type="button"
-          title="Quick search & commands (⌘K)"
-          aria-label="Open command palette"
-          onClick={() => setPaletteOpen(true)}
-          className="w-11 h-11 rounded-2xl glass-card flex items-center justify-center text-[#334155] hover:text-[#111827] transition-transform duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
-        >
-          <Search className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* Mobile (<900px) Bottom Utility Bar (mirrors slim rail) */}
-      <nav
-        aria-label="Mobile utility bar"
-        className="min-[900px]:hidden fixed bottom-0 inset-x-0 z-40 glass-card border-t border-[#DCE5EE] px-2 py-1.5 flex items-center justify-around"
-      >
-        <button
-          type="button"
-          onClick={() => {
-            setFocusMode(false)
-            setMobilePlannerOpen((v) => !v)
-          }}
-          className={`min-h-[44px] px-3 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium cursor-pointer ${
-            !focusMode ? 'bg-[#EEF2F6] text-[#111827] font-semibold' : 'text-[#475569]'
-          }`}
-        >
-          <CalendarRange className="w-4 h-4" aria-hidden="true" />
-          <span>Planner</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleSyncNow}
-          className="min-h-[44px] px-3 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium text-[#475569] cursor-pointer"
-        >
-          <RefreshCw className={`w-4 h-4 ${isSyncBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
-          <span>Sync</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setPaletteOpen(true)}
-          className="min-h-[44px] px-3 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium text-[#475569] cursor-pointer"
-        >
-          <Search className="w-4 h-4" aria-hidden="true" />
-          <span>Search</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setConnectionsOpen(true)}
-          className={`min-h-[44px] px-3 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium cursor-pointer ${
-            needsSetup ? 'text-[#B45309]' : 'text-[#475569]'
-          }`}
-        >
-          <Link2 className="w-4 h-4" aria-hidden="true" />
-          <span>Connect</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setSettingsOpen(true)}
-          className="min-h-[44px] px-3 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium text-[#475569] cursor-pointer"
-        >
-          <Settings className="w-4 h-4" aria-hidden="true" />
-          <span>Settings</span>
-        </button>
-      </nav>
-
       <ConnectionsModal
-        open={connectionsOpen}
+        open={connectionsModal.open}
+        initialTab={connectionsModal.tab}
+        workspace={workspace}
         statusInfo={statusInfo}
-        onClose={() => setConnectionsOpen(false)}
-        onUpdated={fetchData}
+        onClose={() => setConnectionsModal((prev) => ({ ...prev, open: false }))}
+        onUpdateWorkspace={updateWorkspace}
         onSyncNow={handleSyncNow}
-      />
-
-      <CommandPalette
-        open={paletteOpen}
-        updates={updates}
-        onClose={() => setPaletteOpen(false)}
-        onSelectSection={(sec) => {
-          setFocusMode(false)
-          setSection(sec)
-        }}
-        onSelectItem={(it) => {
-          setFocusMode(false)
-          setSection(it.section)
-          updateFilters({ q: it.title, scope: 'all' })
-        }}
-        onSyncNow={handleSyncNow}
-        onToggleFocusMode={() => setFocusMode((v) => !v)}
-        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <SettingsDrawer
         open={settingsOpen}
-        statusInfo={statusInfo}
-        showAnalogClock={showAnalogClock}
-        onToggleAnalogClock={(next) => {
-          setShowAnalogClock(next)
-          localStorage.setItem(CLOCK_PREF_KEY, JSON.stringify(next))
+        workspace={workspace}
+        analogClockEnabled={analogClockEnabled}
+        onToggleAnalogClock={handleToggleAnalogClock}
+        onChangeTimezone={(tz) => updateWorkspace((prev) => ({ ...prev, timezone: tz }))}
+        onClearWorkspace={() => {
+          const fresh = saveWorkspace(createEmptyWorkspace())
+          setWorkspace(fresh)
+          showToast('Cleared local browser workspace.')
         }}
-        onOpenConnections={() => setConnectionsOpen(true)}
-        onLogout={handleLogout}
-        onAccountDeleted={handleLogout}
+        onOpenConnections={(tab) => setConnectionsModal({ open: true, tab })}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        updates={visibleItems}
+        onClose={() => setPaletteOpen(false)}
+        onSelectSection={(sec) => {
+          setSection(sec)
+          setPaletteOpen(false)
+        }}
+        onSelectItem={(item) => {
+          updateFilters({ q: item.title, scope: 'all' })
+          setPaletteOpen(false)
+        }}
+        onSyncNow={() => {
+          setPaletteOpen(false)
+          void handleSyncNow()
+        }}
+        onToggleFocusMode={() => {
+          setFocusMode((f) => !f)
+          setPaletteOpen(false)
+        }}
+        onOpenSettings={() => {
+          setPaletteOpen(false)
+          setSettingsOpen(true)
+        }}
       />
     </div>
   )

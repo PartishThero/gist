@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -14,8 +14,17 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from .config import Settings
-from .database import to_utc_iso
 from .prefilter import RawMessage, format_batch_for_llm
+
+
+def _to_utc_iso(ts_str: str) -> str:
+    try:
+        dt = datetime.fromisoformat(str(ts_str).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).isoformat()
+    except Exception:
+        return datetime.now(timezone.utc).isoformat()
 
 logger = logging.getLogger(__name__)
 
@@ -252,8 +261,8 @@ def normalize_extracted_updates(
                 "original_excerpt": (src_msg.text or "")[:280],
                 "telegram_link": build_telegram_link(group_id, src_msg.msg_id),
                 "status": "active",
-                "is_demo": 0,
-                "msg_timestamp": to_utc_iso(src_msg.timestamp_iso),
+                "is_demo": False,
+                "msg_timestamp": _to_utc_iso(src_msg.timestamp_iso),
             }
         )
 

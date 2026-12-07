@@ -1,39 +1,26 @@
-# Gist — Personal BYOK Telegram Group Planner
+# Gist — Simple Stateless Telegram Group Planner
 
-A calm, time-aware planner dashboard that turns noisy Telegram group chats into a unified planner using **Telethon** (user-authenticated read-only sync), **Gemini Flash** (free-tier batch extraction), **Supabase Auth + Postgres (with forced RLS)**, and an async background **sync worker**.
+A clean, database-free planner dashboard hosted on **Vercel** that turns Telegram group chats into an organized planner using **Telethon** and **Gemini Flash**.
 
----
+Everything (your Telegram session, monitored group chats, Gemini API key, personal todos, edits, and synced items) is stored right in your browser (`localStorage`). The FastAPI backend on Vercel is completely stateless — no database, no sign-up, and zero required environment variables.
 
-## Architecture
+## Deploy to Vercel
 
-- **Frontend (`frontend/`):** React + TypeScript + Tailwind + `@supabase/supabase-js` (PKCE sign-in, Google OAuth, password reset, bearer auth with single-flight refresh).
-- **Backend (`backend/`):** Stateless FastAPI (`backend/main.py` -> `backend/app/main.py`) on Vercel; verifies Supabase JWKS JWTs, connects via Supavisor Transaction Pooler (`app_backend` least-privilege `NOBYPASSRLS` role), and enqueues `sync_jobs`.
-- **Sync Worker (`worker/sync.py`):** Runs on GitHub Actions every 10 minutes (`.github/workflows/sync.yml`, plus on-demand `workflow_dispatch`) or continuously via `--loop`; claims jobs with `SKIP LOCKED`, respects daily Gemini quotas, handles Telegram `FloodWait`/`needs_reauth`, and purges expired rows daily.
-- **Encrypted at Rest:** User Telegram sessions, API hashes, and Gemini keys are Fernet-encrypted via `APP_ENCRYPTION_KEY` (`MultiFernet` supported with `scripts/rotate_secrets.py`).
+1. Push/import this repo into Vercel (`vercel.json` automatically serves `frontend/` via Vite and `backend/` via FastAPI under `/api/*`).
+2. Open your deployed URL, click **Connect Telegram & Gemini**, enter your Gemini API key, log in with Telegram (API ID, API Hash, phone + OTP), select the groups you want to monitor, and click **Sync now**.
 
----
+## Local Development
 
-## Local Quick Start (Mac / Linux)
+```bash
+python3 -m venv backend/.venv
+./backend/.venv/bin/pip install -r backend/requirements.txt
+cd frontend && npm install && npm run build && cd ..
+./backend/.venv/bin/uvicorn backend.app.main:app --reload --port 8000
+```
 
-1. Configure `.env` from `.env.example` (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL_BACKEND`, `DATABASE_URL_WORKER`, `APP_ENCRYPTION_KEY`, `ALLOWED_ORIGINS`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`).
-2. Install dependencies & build frontend:
-   ```bash
-   python3 -m venv backend/.venv
-   ./backend/.venv/bin/pip install -r backend/requirements.txt
-   cd frontend && npm install && npm run build && cd ..
-   ```
-3. Run tests and dev server:
-   ```bash
-   ./backend/.venv/bin/pytest -v
-   ./backend/.venv/bin/uvicorn backend.app.main:app --reload --port 8000
-   ```
+Or run backend (`:8000`) and Vite dev server (`:5173`) separately:
 
----
-
-## Production Deployment & Backups
-
-See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/SUPABASE_AUTH_SETUP.md](docs/SUPABASE_AUTH_SETUP.md) for:
-- Supabase project creation, `supabase db push`, and `scripts/setup_supabase_roles.py`
-- Environment variable tables for Frontend, Backend, Worker, and Backups
-- CI secret-leak check (`scripts/check_frontend_bundle.py`) and throwaway Postgres migration tests
-- Daily encrypted `pg_dump` backups (`.github/workflows/backup.yml`) and verified `pg_restore` procedure (`scripts/backup_restore.py`)
+```bash
+./backend/.venv/bin/uvicorn backend.app.main:app --reload --port 8000
+cd frontend && npm run dev
+```

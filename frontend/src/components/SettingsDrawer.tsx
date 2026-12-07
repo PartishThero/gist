@@ -1,269 +1,263 @@
-import { Clock, Download, Link2, LogOut, Trash2, X } from 'lucide-react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { useState } from 'react'
-import { apiFetch } from '../lib/apiClient'
-import type { StatusInfo } from '../types'
+import { useEffect, useState } from 'react'
+import { Download, Keyboard, Trash2, X } from 'lucide-react'
+import type { LocalWorkspace } from '../lib/localStore'
 
 interface SettingsDrawerProps {
   open: boolean
-  statusInfo: StatusInfo | null
-  showAnalogClock: boolean
-  onToggleAnalogClock: (next: boolean) => void
-  onOpenConnections: () => void
-  onLogout: () => void
-  onAccountDeleted?: () => void
+  workspace: LocalWorkspace
+  analogClockEnabled: boolean
+  onToggleAnalogClock: () => void
+  onChangeTimezone: (tz: string) => void
+  onClearWorkspace: () => void
+  onOpenConnections: (tab: 'telegram' | 'gemini' | 'groups') => void
   onClose: () => void
 }
 
+const TIMEZONE_OPTIONS = [
+  'Asia/Kolkata',
+  'UTC',
+  'America/New_York',
+  'America/Chicago',
+  'America/Los_Angeles',
+  'Europe/London',
+  'Europe/Berlin',
+  'Asia/Dubai',
+  'Asia/Singapore',
+  'Asia/Tokyo',
+  'Australia/Sydney',
+]
+
 export function SettingsDrawer({
   open,
-  statusInfo,
-  showAnalogClock,
+  workspace,
+  analogClockEnabled,
   onToggleAnalogClock,
+  onChangeTimezone,
+  onClearWorkspace,
   onOpenConnections,
-  onLogout,
-  onAccountDeleted,
   onClose,
 }: SettingsDrawerProps) {
-  const reduced = useReducedMotion()
-  const [exporting, setExporting] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(false)
-  const [deleting, setDeleting] = useState(false)
-  const [accountErr, setAccountErr] = useState<string | null>(null)
+  const [confirmClear, setConfirmClear] = useState(false)
 
-  async function handleExportData() {
-    setExporting(true)
-    setAccountErr(null)
-    try {
-      const res = await apiFetch('/api/me/export')
-      if (!res.ok) throw new Error('Could not export account data')
-      const payload = await res.json()
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `gist-export-${new Date().toISOString().slice(0, 10)}.json`
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      URL.revokeObjectURL(url)
-    } catch (err) {
-      setAccountErr(err instanceof Error ? err.message : 'Export failed')
-    } finally {
-      setExporting(false)
+  useEffect(() => {
+    if (!open) {
+      setConfirmClear(false)
+      return
     }
-  }
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleEsc)
+    return () => window.removeEventListener('keydown', handleEsc)
+  }, [open, onClose])
 
-  async function handleDeleteAccount() {
-    setDeleting(true)
-    setAccountErr(null)
+  if (!open) return null
+
+  const browserTz = (() => {
     try {
-      const res = await apiFetch('/api/me', { method: 'DELETE' })
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}))
-        throw new Error(body.message || body.detail || 'Could not delete account')
-      }
-      setConfirmDelete(false)
-      onClose()
-      if (onAccountDeleted) {
-        onAccountDeleted()
-      } else {
-        onLogout()
-      }
-    } catch (err) {
-      setAccountErr(err instanceof Error ? err.message : 'Account deletion failed')
-    } finally {
-      setDeleting(false)
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+    } catch {
+      return ''
     }
+  })()
+
+  const tzChoices = Array.from(
+    new Set([workspace.timezone || 'Asia/Kolkata', browserTz, ...TIMEZONE_OPTIONS].filter(Boolean))
+  )
+
+  function handleExportWorkspace() {
+    const exportPayload = {
+      exported_at: new Date().toISOString(),
+      timezone: workspace.timezone,
+      groups: workspace.groups,
+      updates: workspace.updates,
+      lastSyncedAt: workspace.lastSyncedAt,
+    }
+    const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `gist-backup-${new Date().toISOString().slice(0, 10)}.json`
+    a.click()
+    URL.revokeObjectURL(url)
   }
 
   return (
-    <AnimatePresence>
-      {open && (
-        <div
-          className="fixed inset-0 z-50 flex justify-end"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Settings"
-        >
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: reduced ? 0.01 : 0.2 }}
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-slate-900/35 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Settings"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div className="flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Settings</h2>
+            <p className="text-xs text-slate-500">Browser-only workspace preferences</p>
+          </div>
+          <button
+            type="button"
             onClick={onClose}
-            className="fixed inset-0 bg-[#0F172A]/20 backdrop-blur-[2px]"
-          />
-
-          <motion.aside
-            initial={reduced ? { opacity: 0 } : { x: '100%' }}
-            animate={{ x: 0, opacity: 1 }}
-            exit={reduced ? { opacity: 0 } : { x: '100%' }}
-            transition={{
-              duration: reduced ? 0.01 : 0.28,
-              ease: [0.32, 0.72, 0, 1],
-            }}
-            className="relative z-10 w-full max-w-md bg-white border-l border-[#DCE5EE] shadow-2xl p-5 flex flex-col h-full overflow-y-auto"
+            aria-label="Close settings"
+            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
           >
-            <div className="flex items-center justify-between pb-3 border-b border-[#E8EFF6]">
-              <div>
-                <h2 className="text-[16px] font-semibold text-[#111827]">Settings</h2>
-                <p className="text-[12.5px] text-[#475569]">Account, connections &amp; display preferences</p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close settings"
-                onClick={onClose}
-                className="w-10 h-10 rounded-lg flex items-center justify-center text-[#475569] hover:text-[#111827] hover:bg-[#F1F5F9] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <X className="h-5 w-5" />
+          </button>
+        </div>
 
-            {/* Account & BYOK Connections */}
-            <div className="mt-4 rounded-xl border border-[#DCE5EE] bg-[#FAFBFD] p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[13px] font-semibold text-[#111827] truncate">
-                    {statusInfo?.user?.display_name || 'Your Workspace'}
-                  </div>
-                  <div className="text-[11.5px] font-mono text-[#475569] truncate">
-                    {statusInfo?.user?.email || statusInfo?.user?.identifier || ''}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose()
-                    onLogout()
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[12px] font-medium text-[#334155] hover:bg-[#F1F5F9] cursor-pointer shrink-0"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  Sign out
-                </button>
-              </div>
-
+        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+          {/* Connections quick jump */}
+          <section className="space-y-2">
+            <h3 className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+              Sources &amp; API Keys
+            </h3>
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs text-slate-600">
+              <p>
+                Telegram:{' '}
+                <strong className="text-slate-900">
+                  {workspace.telegram.sessionString
+                    ? workspace.telegram.displayName || 'Connected'
+                    : 'Not connected'}
+                </strong>
+              </p>
+              <p className="mt-1">
+                Gemini Key:{' '}
+                <strong className="text-slate-900">
+                  {workspace.geminiApiKey ? 'Configured in browser' : 'Not set'}
+                </strong>
+              </p>
+              <p className="mt-1">
+                Monitored groups:{' '}
+                <strong className="text-slate-900">
+                  {workspace.groups.filter((g) => g.enabled).length}
+                </strong>
+              </p>
               <button
                 type="button"
                 onClick={() => {
                   onClose()
-                  onOpenConnections()
+                  onOpenConnections('telegram')
                 }}
-                className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#111827] px-3 py-2 text-[12.5px] font-medium text-white hover:bg-[#1E293B] cursor-pointer"
+                className="mt-3 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
               >
-                <Link2 className="w-3.5 h-3.5" />
-                Manage Telegram, Gemini Key &amp; Groups ({statusInfo?.monitored_groups_count ?? 0})
+                Manage Connections
               </button>
+            </div>
+          </section>
 
+          {/* Preferences */}
+          <section className="space-y-3">
+            <h3 className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+              Display &amp; Timezone
+            </h3>
+
+            <div>
+              <label
+                htmlFor="settings-timezone-select"
+                className="mb-1 block text-xs font-medium text-slate-700"
+              >
+                Planner Timezone
+              </label>
+              <select
+                id="settings-timezone-select"
+                value={workspace.timezone}
+                onChange={(e) => onChangeTimezone(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-slate-900"
+              >
+                {tzChoices.map((tz) => (
+                  <option key={tz} value={tz}>
+                    {tz}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5">
+              <div>
+                <p className="text-xs font-medium text-slate-900">Analog Clock Widget</p>
+                <p className="text-[11px] text-slate-500">Show desktop live clock in sidebar</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={analogClockEnabled}
+                onChange={onToggleAnalogClock}
+                className="h-4 w-4 accent-slate-900"
+              />
+            </label>
+          </section>
+
+          {/* Keyboard shortcuts */}
+          <section className="space-y-2">
+            <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-500 uppercase">
+              <Keyboard className="h-3.5 w-3.5" />
+              Shortcuts
+            </h3>
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-[11px] text-slate-600">
+              <span>Command palette</span>
+              <span className="text-right font-mono font-medium text-slate-900">⌘K / Ctrl+K</span>
+              <span>Search items</span>
+              <span className="text-right font-mono font-medium text-slate-900">/</span>
+              <span>Quick add task</span>
+              <span className="text-right font-mono font-medium text-slate-900">N</span>
+              <span>Sync Telegram</span>
+              <span className="text-right font-mono font-medium text-slate-900">S</span>
+            </div>
+          </section>
+
+          {/* Local Backup & Reset */}
+          <section className="space-y-2 border-t border-slate-200 pt-4">
+            <h3 className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+              Local Data
+            </h3>
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                disabled={exporting}
-                onClick={handleExportData}
-                className="w-full min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3 py-1.5 text-[12.5px] font-medium text-[#334155] hover:bg-[#F1F5F9] disabled:opacity-60 cursor-pointer"
+                onClick={handleExportWorkspace}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 transition hover:bg-slate-50"
               >
-                <Download className="w-3.5 h-3.5" />
-                {exporting ? 'Preparing export…' : 'Export my data (JSON)'}
+                <Download className="h-3.5 w-3.5" />
+                Export JSON Backup
               </button>
-            </div>
 
-            {/* Display Preferences */}
-            <div className="mt-3 space-y-2.5">
-              <label className="flex items-center justify-between rounded-xl border border-[#DCE5EE] bg-[#FAFBFD] px-3.5 py-3 cursor-pointer">
-                <span className="flex items-center gap-2.5">
-                  <Clock className="w-4 h-4 text-[#475569]" />
-                  <span>
-                    <span className="block text-[13.5px] font-medium text-[#111827]">
-                      Show analog clock
-                    </span>
-                    <span className="block text-[12px] text-[#475569]">
-                      Show live analog clock face in Planner sidebar
-                    </span>
-                  </span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={showAnalogClock}
-                  onChange={(e) => onToggleAnalogClock(e.target.checked)}
-                  className="w-4 h-4"
-                />
-              </label>
-            </div>
-
-            {/* Keyboard shortcuts cheat sheet */}
-            <div className="mt-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3.5 text-[12.5px] text-[#334155] space-y-1.5">
-              <div className="font-semibold text-[#111827]">Keyboard shortcuts</div>
-              <div className="flex justify-between">
-                <span>Quick search &amp; commands</span>
-                <kbd className="font-mono bg-white border border-[#CBD5E1] rounded px-1.5 py-0.5 text-[12px]">⌘K</kbd>
-              </div>
-              <div className="flex justify-between">
-                <span>Focus filter search</span>
-                <kbd className="font-mono bg-white border border-[#CBD5E1] rounded px-1.5 py-0.5 text-[12px]">/</kbd>
-              </div>
-              <div className="flex justify-between">
-                <span>Move between rows</span>
-                <kbd className="font-mono bg-white border border-[#CBD5E1] rounded px-1.5 py-0.5 text-[12px]">j / k</kbd>
-              </div>
-              <div className="flex justify-between">
-                <span>Expand / collapse row</span>
-                <kbd className="font-mono bg-white border border-[#CBD5E1] rounded px-1.5 py-0.5 text-[12px]">Enter</kbd>
-              </div>
-              <div className="flex justify-between">
-                <span>Complete / Got it</span>
-                <kbd className="font-mono bg-white border border-[#CBD5E1] rounded px-1.5 py-0.5 text-[12px]">x</kbd>
-              </div>
-              <div className="flex justify-between">
-                <span>Edit focused row</span>
-                <kbd className="font-mono bg-white border border-[#CBD5E1] rounded px-1.5 py-0.5 text-[12px]">e</kbd>
-              </div>
-            </div>
-
-            {/* Danger Zone: Account Deletion */}
-            <div className="mt-4 rounded-xl border border-[#FECACA] bg-[#FEF2F2]/70 p-3.5 space-y-2">
-              <div className="text-[12.5px] font-semibold text-[#991B1B]">Delete account</div>
-              <p className="text-[12px] text-[#7F1D1D]">
-                Revokes your Telegram session, deletes all synced updates and encrypted keys, and removes your Gist account permanently.
-              </p>
-              {accountErr && (
-                <div className="rounded-lg border border-[#FCA5A5] bg-white px-2.5 py-1.5 text-[12px] text-[#B91C1C]">
-                  {accountErr}
-                </div>
-              )}
-              {!confirmDelete ? (
+              {!confirmClear ? (
                 <button
                   type="button"
-                  onClick={() => setConfirmDelete(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#FCA5A5] bg-white px-3 py-1.5 text-[12px] font-medium text-[#B91C1C] hover:bg-[#FEE2E2] cursor-pointer"
+                  onClick={() => setConfirmClear(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Delete account…
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Clear Local Data
                 </button>
               ) : (
-                <div className="flex items-center gap-2 pt-1">
+                <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2">
+                  <span className="text-xs font-medium text-rose-700">Erase browser data?</span>
                   <button
                     type="button"
-                    disabled={deleting}
-                    onClick={handleDeleteAccount}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#B91C1C] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#991B1B] disabled:opacity-60 cursor-pointer"
+                    onClick={() => {
+                      onClearWorkspace()
+                      setConfirmClear(false)
+                      onClose()
+                    }}
+                    className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-700"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    {deleting ? 'Deleting…' : 'Confirm permanent deletion'}
+                    Confirm
                   </button>
                   <button
                     type="button"
-                    disabled={deleting}
-                    onClick={() => setConfirmDelete(false)}
-                    className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#334155] cursor-pointer"
+                    onClick={() => setConfirmClear(false)}
+                    className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700"
                   >
                     Cancel
                   </button>
                 </div>
               )}
             </div>
-          </motion.aside>
+          </section>
         </div>
-      )}
-    </AnimatePresence>
+      </div>
+    </div>
   )
 }
