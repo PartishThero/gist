@@ -11,6 +11,57 @@
 :root {
   --ease-out-expo: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* ==========================================================================
+     THEME PALETTE (:root) — Change values here to restyle the entire app!
+     ========================================================================== */
+  --theme-accent: #064E3B;                /* Primary buttons, active tab, checkbox, today pill */
+  --theme-accent-hover: #065F46;          /* Button hover & dark accent text */
+  --theme-accent-mid: #047857;            /* Active borders, links, highlight icons */
+  --theme-accent-bright: #059669;         /* Calendar scheduled dot */
+  --theme-accent-light: #10B981;          /* Clock second hand & live accents */
+  --theme-accent-ring: rgba(6, 78, 59, 0.45);
+  --theme-accent-glow: rgba(6, 95, 70, 0.20);
+  --theme-backdrop-scrim: rgba(5, 46, 22, 0.35);
+
+  /* Ink / Text Hierarchy */
+  --theme-ink: #062E22;                   /* Headings & primary text */
+  --theme-ink-strong: #0F2E22;            /* Group titles & strong labels */
+  --theme-ink-body: #1F4736;              /* Body copy & default button text */
+  --theme-ink-muted: #466D5B;             /* Secondary labels, meta & icons */
+  --theme-ink-subtle: #5A8170;            /* Placeholders & helper copy */
+  --theme-ink-faint: #7DA390;             /* Adjacent month dates & subtle dividers */
+
+  /* Page Background & Glass Surfaces */
+  --theme-bg-glow: #F4FBF6;
+  --theme-bg-start: #E5F3EA;
+  --theme-bg-mid: #D6EBDD;
+  --theme-bg-end: #C5E1CE;
+  --theme-shell-bg: rgba(242, 250, 245, 0.80);
+  --theme-shell-border: rgba(255, 255, 255, 0.78);
+  --theme-panel-bg: rgba(255, 255, 255, 0.78);
+  --theme-panel-border: rgba(219, 238, 225, 0.90);
+  --theme-card-bg: rgba(255, 255, 255, 0.92);
+  --theme-card-border: rgba(203, 228, 211, 0.92);
+  --theme-shadow-color: rgba(6, 78, 59, 0.08);
+  --theme-shadow-soft: rgba(6, 78, 59, 0.045);
+
+  /* Surface Tints & Chips */
+  --theme-surface-soft: #F5FBF6;
+  --theme-surface-tint: #EDF7F0;
+  --theme-surface-tint-hover: #DDF0E4;
+  --theme-chip-active-bg: #D1FAE5;
+  --theme-badge-bg: #ECFDF5;
+  --theme-badge-border: #A7F3D0;
+  --theme-hatch-bg: rgba(240, 250, 244, 0.95);
+  --theme-hatch-line: rgba(6, 95, 70, 0.045);
+
+  /* Borders & Scrollbar */
+  --theme-border: #CFE3D5;
+  --theme-border-strong: #A9CCB5;
+  --theme-border-subtle: #D7EBDD;
+  --theme-scroll-thumb: #A7D3B7;
+  --theme-scroll-hover: #6EE7B7;
 }
 
 html,
@@ -19,13 +70,13 @@ body {
   overflow-x: hidden;
   font-family: var(--font-sans);
   background:
-    radial-gradient(1100px 700px at 8% 4%, #f4fbf6 0%, rgba(244, 251, 246, 0) 60%),
-    linear-gradient(145deg, #e5f3ea 0%, #d6ebdd 55%, #c5e1ce 100%);
+    radial-gradient(1100px 700px at 8% 4%, var(--theme-bg-glow) 0%, transparent 60%),
+    linear-gradient(145deg, var(--theme-bg-start) 0%, var(--theme-bg-mid) 55%, var(--theme-bg-end) 100%);
   background-attachment: fixed;
-  color: #062e22;
+  color: var(--theme-ink);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  -webkit-tap-highlight-color: rgba(6, 78, 59, 0.12);
+  -webkit-tap-highlight-color: var(--theme-accent-glow);
 }
 
 .app-viewport {
@@ -42,44 +93,44 @@ body {
   gap: 14px;
 }
 
-/* Soft green-tinted glass surface panels */
+/* Soft themed glass surface panels */
 .glass-shell {
-  background: rgba(242, 250, 245, 0.8);
-  border: 1px solid rgba(255, 255, 255, 0.78);
+  background: var(--theme-shell-bg);
+  border: 1px solid var(--theme-shell-border);
   box-shadow:
-    0 1px 2px rgba(6, 78, 59, 0.05),
-    0 16px 40px rgba(6, 78, 59, 0.08);
+    0 1px 2px var(--theme-shadow-soft),
+    0 16px 40px var(--theme-shadow-color);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
 
 .glass-panel {
-  background: rgba(255, 255, 255, 0.78);
-  border: 1px solid rgba(219, 238, 225, 0.9);
+  background: var(--theme-panel-bg);
+  border: 1px solid var(--theme-panel-border);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    0 1px 2px rgba(6, 78, 59, 0.04),
-    0 12px 32px rgba(6, 78, 59, 0.06);
+    0 1px 2px var(--theme-shadow-soft),
+    0 12px 32px var(--theme-shadow-color);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
 
 .glass-card {
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid rgba(203, 228, 211, 0.92);
+  background: var(--theme-card-bg);
+  border: 1px solid var(--theme-card-border);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 1px 2px rgba(6, 78, 59, 0.04),
-    0 10px 24px rgba(6, 78, 59, 0.05);
+    0 1px 2px var(--theme-shadow-soft),
+    0 10px 24px var(--theme-shadow-soft);
 }
 
 /* Fine diagonal hatch strictly for pinned, selected, or dragged rows (never for urgency) */
 .hatch-surface {
-  background-color: rgba(240, 250, 244, 0.95);
+  background-color: var(--theme-hatch-bg);
   background-image: repeating-linear-gradient(
     -45deg,
-    rgba(6, 95, 70, 0.045) 0px,
-    rgba(6, 95, 70, 0.045) 1px,
+    var(--theme-hatch-line) 0px,
+    var(--theme-hatch-line) 1px,
     transparent 1px,
     transparent 6px
   );
@@ -205,7 +256,7 @@ body {
   }
 }
 
-/* Touch devices: comfortable 44px minimum tap height for controls */
+/* Touch devices: comfortable tap height for controls */
 @media (hover: none) and (pointer: coarse) {
   button,
   select,
@@ -216,20 +267,20 @@ body {
 
 @media (prefers-reduced-transparency: reduce) {
   .glass-shell {
-    background: #f1f8f3;
-    border-color: #cde2d3;
+    background: var(--theme-surface-soft);
+    border-color: var(--theme-border);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
   .glass-panel {
-    background: #f7fbf8;
-    border-color: #d4e6da;
+    background: var(--theme-surface-soft);
+    border-color: var(--theme-border);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
   .glass-card {
     background: #ffffff;
-    border-color: #d4e6da;
+    border-color: var(--theme-border);
   }
 }
 
@@ -241,9 +292,9 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #a7d3b7;
+  background: var(--theme-scroll-thumb);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #6ee7b7;
+  background: var(--theme-scroll-hover);
 }

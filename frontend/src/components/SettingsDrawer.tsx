@@ -84,7 +84,7 @@ export function SettingsDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-[#052E16]/35 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex justify-end bg-[var(--theme-backdrop-scrim)] backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label="Settings"
@@ -92,17 +92,17 @@ export function SettingsDrawer({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="flex h-full w-full sm:max-w-md flex-col border-l border-[#CFE3D5] bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#CFE3D5] px-5 sm:px-6 py-4">
+      <div className="flex h-full w-full sm:max-w-md flex-col border-l border-[var(--theme-border)] bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[var(--theme-border)] px-5 sm:px-6 py-4">
           <div>
-            <h2 className="text-base font-semibold text-[#062E22]">Settings</h2>
-            <p className="text-xs text-[#5A8170]">Browser-only workspace preferences</p>
+            <h2 className="text-base font-semibold text-[var(--theme-ink)]">Settings</h2>
+            <p className="text-xs text-[var(--theme-ink-subtle)]">Browser-only workspace preferences</p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="rounded-lg p-1.5 text-[#466D5B] transition hover:bg-[#EDF7F0] hover:text-[#062E22]"
+            className="rounded-lg p-1.5 text-[var(--theme-ink-muted)] transition hover:bg-[var(--theme-surface-tint)] hover:text-[var(--theme-ink)]"
           >
             <X className="h-5 w-5" />
           </button>
@@ -111,13 +111,13 @@ export function SettingsDrawer({
         <div className="flex-1 space-y-5 overflow-y-auto px-5 sm:px-6 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           {/* Connections quick jump */}
           <section className="space-y-2">
-            <h3 className="text-xs font-semibold tracking-wide text-[#5A8170] uppercase">
+            <h3 className="text-xs font-semibold tracking-wide text-[var(--theme-ink-subtle)] uppercase">
               Sources &amp; API Keys
             </h3>
-            <div className="rounded-xl border border-[#CFE3D5] bg-[#F5FBF6] p-3.5 text-xs text-[#1F4736]">
+            <div className="rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] p-3.5 text-xs text-[var(--theme-ink-body)]">
               <p>
                 Telegram:{' '}
-                <strong className="text-[#062E22]">
+                <strong className="text-[var(--theme-ink)]">
                   {workspace.telegram.sessionString
                     ? workspace.telegram.displayName || 'Connected'
                     : 'Not connected'}
@@ -125,13 +125,13 @@ export function SettingsDrawer({
               </p>
               <p className="mt-1">
                 Gemini Key:{' '}
-                <strong className="text-[#062E22]">
+                <strong className="text-[var(--theme-ink)]">
                   {workspace.geminiApiKey ? 'Configured in browser' : 'Not set'}
                 </strong>
               </p>
               <p className="mt-1">
                 Monitored groups:{' '}
-                <strong className="text-[#062E22]">
+                <strong className="text-[var(--theme-ink)]">
                   {workspace.groups.filter((g) => g.enabled).length}
                 </strong>
               </p>
@@ -141,7 +141,7 @@ export function SettingsDrawer({
                   onClose()
                   onOpenConnections('telegram')
                 }}
-                className="mt-3 rounded-lg bg-[#064E3B] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#065F46]"
+                className="mt-3 rounded-lg bg-[var(--theme-accent)] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--theme-accent-hover)]"
               >
                 Manage Connections
               </button>
@@ -150,14 +150,14 @@ export function SettingsDrawer({
 
           {/* Preferences */}
           <section className="space-y-3">
-            <h3 className="text-xs font-semibold tracking-wide text-[#5A8170] uppercase">
+            <h3 className="text-xs font-semibold tracking-wide text-[var(--theme-ink-subtle)] uppercase">
               Display &amp; Timezone
             </h3>
 
             <div>
               <label
                 htmlFor="settings-timezone-select"
-                className="mb-1 block text-xs font-medium text-[#1F4736]"
+                className="mb-1 block text-xs font-medium text-[var(--theme-ink-body)]"
               >
                 Planner Timezone
               </label>
@@ -165,7 +165,7 @@ export function SettingsDrawer({
                 id="settings-timezone-select"
                 value={workspace.timezone}
                 onChange={(e) => onChangeTimezone(e.target.value)}
-                className="w-full rounded-xl border border-[#CFE3D5] bg-white px-3 py-2 text-xs text-[#062E22] outline-none focus:border-[#064E3B]"
+                className="w-full rounded-xl border border-[var(--theme-border)] bg-white px-3 py-2 text-xs text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent)]"
               >
                 {tzChoices.map((tz) => (
                   <option key={tz} value={tz}>
@@ -175,48 +175,48 @@ export function SettingsDrawer({
               </select>
             </div>
 
-            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[#CFE3D5] px-3.5 py-2.5">
+            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--theme-border)] px-3.5 py-2.5">
               <div>
-                <p className="text-xs font-medium text-[#062E22]">Analog Clock Widget</p>
-                <p className="text-[11px] text-[#5A8170]">Show live clock in sidebar</p>
+                <p className="text-xs font-medium text-[var(--theme-ink)]">Analog Clock Widget</p>
+                <p className="text-[11px] text-[var(--theme-ink-subtle)]">Show live clock in sidebar</p>
               </div>
               <input
                 type="checkbox"
                 checked={analogClockEnabled}
                 onChange={onToggleAnalogClock}
-                className="h-4 w-4 accent-[#064E3B]"
+                className="h-4 w-4 accent-[var(--theme-accent)]"
               />
             </label>
           </section>
 
           {/* Keyboard shortcuts */}
           <section className="space-y-2">
-            <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[#5A8170] uppercase">
+            <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[var(--theme-ink-subtle)] uppercase">
               <Keyboard className="h-3.5 w-3.5" />
               Shortcuts
             </h3>
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[#CFE3D5] bg-[#F5FBF6] p-3 text-[11px] text-[#1F4736]">
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] p-3 text-[11px] text-[var(--theme-ink-body)]">
               <span>Command palette</span>
-              <span className="text-right font-mono font-medium text-[#062E22]">⌘K / Ctrl+K</span>
+              <span className="text-right font-mono font-medium text-[var(--theme-ink)]">⌘K / Ctrl+K</span>
               <span>Search items</span>
-              <span className="text-right font-mono font-medium text-[#062E22]">/</span>
+              <span className="text-right font-mono font-medium text-[var(--theme-ink)]">/</span>
               <span>Quick add task</span>
-              <span className="text-right font-mono font-medium text-[#062E22]">N</span>
+              <span className="text-right font-mono font-medium text-[var(--theme-ink)]">N</span>
               <span>Sync Telegram</span>
-              <span className="text-right font-mono font-medium text-[#062E22]">S</span>
+              <span className="text-right font-mono font-medium text-[var(--theme-ink)]">S</span>
             </div>
           </section>
 
           {/* Local Backup & Reset */}
-          <section className="space-y-2 border-t border-[#CFE3D5] pt-4">
-            <h3 className="text-xs font-semibold tracking-wide text-[#5A8170] uppercase">
+          <section className="space-y-2 border-t border-[var(--theme-border)] pt-4">
+            <h3 className="text-xs font-semibold tracking-wide text-[var(--theme-ink-subtle)] uppercase">
               Local Data
             </h3>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={handleExportWorkspace}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#CFE3D5] bg-white px-3 py-2 text-xs font-semibold text-[#1F4736] transition hover:bg-[#EDF7F0]"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--theme-border)] bg-white px-3 py-2 text-xs font-semibold text-[var(--theme-ink-body)] transition hover:bg-[var(--theme-surface-tint)]"
               >
                 <Download className="h-3.5 w-3.5" />
                 Export JSON Backup
@@ -248,7 +248,7 @@ export function SettingsDrawer({
                   <button
                     type="button"
                     onClick={() => setConfirmClear(false)}
-                    className="rounded-lg border border-[#CFE3D5] bg-white px-2 py-1 text-xs font-medium text-[#1F4736]"
+                    className="rounded-lg border border-[var(--theme-border)] bg-white px-2 py-1 text-xs font-medium text-[var(--theme-ink-body)]"
                   >
                     Cancel
                   </button>

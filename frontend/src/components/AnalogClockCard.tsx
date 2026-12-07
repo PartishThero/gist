@@ -100,7 +100,7 @@ export function AnalogClockCard({
                   y1={y1}
                   x2={x2}
                   y2={y2}
-                  stroke={isQuarter ? '#2D5A47' : '#B7D4C0'}
+                  stroke={isQuarter ? 'var(--theme-ink-muted)' : 'var(--theme-border)'}
                   strokeWidth={isQuarter ? '1.6' : '1.1'}
                   strokeLinecap="round"
                 />
@@ -112,7 +112,7 @@ export function AnalogClockCard({
               y1="50"
               x2="50"
               y2="27"
-              stroke="#064E3B"
+              stroke="var(--theme-accent)"
               strokeWidth="2.4"
               strokeLinecap="round"
               transform={`rotate(${hourDeg} 50 50)`}
@@ -122,7 +122,7 @@ export function AnalogClockCard({
               y1="50"
               x2="50"
               y2="18"
-              stroke="#064E3B"
+              stroke="var(--theme-accent)"
               strokeWidth="1.8"
               strokeLinecap="round"
               transform={`rotate(${minDeg} 50 50)`}
@@ -132,51 +132,51 @@ export function AnalogClockCard({
               y1="56"
               x2="50"
               y2="15"
-              stroke="#10B981"
+              stroke="var(--theme-accent-light)"
               strokeWidth="1"
               strokeLinecap="round"
               transform={`rotate(${secDeg} 50 50)`}
             />
-            <circle cx="50" cy="50" r="3" fill="#064E3B" />
+            <circle cx="50" cy="50" r="3" fill="var(--theme-accent)" />
           </svg>
         </div>
 
         <div className="min-w-0 flex-1">
-          <div className="text-[22px] font-semibold tracking-tight text-[#062E22] leading-tight">
+          <div className="text-[22px] font-semibold tracking-tight text-[var(--theme-ink)] leading-tight">
             {timeLabel}
           </div>
-          <div className="text-[13px] text-[#466D5B] mt-0.5">
+          <div className="text-[13px] text-[var(--theme-ink-muted)] mt-0.5">
             {parts.weekday}, {dayOrdinal} {parts.month}
           </div>
         </div>
       </div>
 
       {/* Clickable stats bar underneath (no separate urgent pill) */}
-      <div className="pt-2 border-t border-[#D7EBDD] flex flex-wrap items-center gap-1.5 text-[12px]">
+      <div className="pt-2 border-t border-[var(--theme-border-subtle)] flex flex-wrap items-center gap-1.5 text-[12px]">
         <button
           type="button"
           onClick={onFilterOverdue}
-          className={`rounded-md px-1.5 py-1 font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064E3B]/45 ${
+          className={`rounded-md px-1.5 py-1 font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent-ring)] ${
             overdueCount > 0
               ? 'text-[#B45309] bg-[#FFFBEB] hover:bg-[#FEF3C7]'
-              : 'text-[#466D5B] hover:bg-[#EDF7F0]'
+              : 'text-[var(--theme-ink-muted)] hover:bg-[var(--theme-surface-tint)]'
           }`}
         >
           {overdueCount} overdue
         </button>
-        <span className="text-[#7DA390]" aria-hidden="true">·</span>
+        <span className="text-[var(--theme-ink-faint)]" aria-hidden="true">·</span>
         <button
           type="button"
           onClick={onFilterToday}
-          className="rounded-md px-1.5 py-1 font-medium text-[#1F4736] hover:bg-[#EDF7F0] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064E3B]/45"
+          className="rounded-md px-1.5 py-1 font-medium text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent-ring)]"
         >
           {dueTodayCount} due today
         </button>
-        <span className="text-[#7DA390]" aria-hidden="true">·</span>
+        <span className="text-[var(--theme-ink-faint)]" aria-hidden="true">·</span>
         <button
           type="button"
           onClick={onFilterUrgent}
-          className="rounded-md px-1.5 py-1 font-medium text-[#1F4736] hover:bg-[#EDF7F0] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064E3B]/45"
+          className="rounded-md px-1.5 py-1 font-medium text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent-ring)]"
         >
           {urgentCount} urgent
         </button>

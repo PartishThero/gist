@@ -114,7 +114,7 @@ export function CommandPalette({
             exit={{ opacity: 0 }}
             transition={{ duration: reduced ? 0.01 : 0.15 }}
             onClick={onClose}
-            className="fixed inset-0 bg-[#052E16]/25 backdrop-blur-[3px]"
+            className="fixed inset-0 bg-[var(--theme-backdrop-scrim)] backdrop-blur-[3px]"
           />
 
           <motion.div
@@ -124,21 +124,21 @@ export function CommandPalette({
             transition={{ duration: reduced ? 0.01 : 0.16, ease: [0.23, 1, 0.32, 1] }}
             className="relative z-10 w-full max-w-xl rounded-[20px] glass-card overflow-hidden"
           >
-            <div className="flex items-center gap-2.5 px-4 py-3 border-b border-[#CFE3D5]">
-              <Search className="w-4 h-4 text-[#466D5B] shrink-0" aria-hidden="true" />
+            <div className="flex items-center gap-2.5 px-4 py-3 border-b border-[var(--theme-border)]">
+              <Search className="w-4 h-4 text-[var(--theme-ink-muted)] shrink-0" aria-hidden="true" />
               <input
                 ref={inputRef}
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search items, subjects, senders, or jump to an action…"
-                className="flex-1 bg-transparent text-[14px] text-[#062E22] placeholder:text-[#5A8170] focus:outline-none"
+                className="flex-1 bg-transparent text-[14px] text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] focus:outline-none"
               />
               <button
                 type="button"
                 aria-label="Close search palette"
                 onClick={onClose}
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#466D5B] hover:bg-[#EDF7F0] cursor-pointer"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--theme-ink-muted)] hover:bg-[var(--theme-surface-tint)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -147,7 +147,7 @@ export function CommandPalette({
             <div className="max-h-[70dvh] sm:max-h-[60vh] overflow-y-auto p-2.5 space-y-3">
               {matchedItems.length > 0 && (
                 <div>
-                  <div className="px-2 py-1 font-mono text-[12px] font-medium text-[#466D5B]">
+                  <div className="px-2 py-1 font-mono text-[12px] font-medium text-[var(--theme-ink-muted)]">
                     Updates ({matchedItems.length})
                   </div>
                   <div className="space-y-0.5">
@@ -159,12 +159,12 @@ export function CommandPalette({
                           onSelectItem(it)
                           onClose()
                         }}
-                        className="w-full min-h-[40px] rounded-xl px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-[#EDF7F0] transition-colors cursor-pointer"
+                        className="w-full min-h-[40px] rounded-xl px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-[var(--theme-surface-tint)] transition-colors cursor-pointer"
                       >
-                        <span className="text-[13.5px] font-medium text-[#062E22] truncate">
+                        <span className="text-[13.5px] font-medium text-[var(--theme-ink)] truncate">
                           {it.title}
                         </span>
-                        <span className="shrink-0 font-mono text-[12px] text-[#466D5B]">
+                        <span className="shrink-0 font-mono text-[12px] text-[var(--theme-ink-muted)]">
                           {it.subject || it.section}
                         </span>
                       </button>
@@ -175,7 +175,7 @@ export function CommandPalette({
 
               {matchedActions.length > 0 && (
                 <div>
-                  <div className="px-2 py-1 font-mono text-[12px] font-medium text-[#466D5B]">
+                  <div className="px-2 py-1 font-mono text-[12px] font-medium text-[var(--theme-ink-muted)]">
                     Actions
                   </div>
                   <div className="space-y-0.5">
@@ -189,9 +189,9 @@ export function CommandPalette({
                             act.run()
                             onClose()
                           }}
-                          className="w-full min-h-[40px] rounded-xl px-3 py-2 text-left flex items-center gap-2.5 hover:bg-[#EDF7F0] text-[13.5px] font-medium text-[#0F2E22] transition-colors cursor-pointer"
+                          className="w-full min-h-[40px] rounded-xl px-3 py-2 text-left flex items-center gap-2.5 hover:bg-[var(--theme-surface-tint)] text-[13.5px] font-medium text-[var(--theme-ink-strong)] transition-colors cursor-pointer"
                         >
-                          <Icon className="w-4 h-4 text-[#466D5B]" aria-hidden="true" />
+                          <Icon className="w-4 h-4 text-[var(--theme-ink-muted)]" aria-hidden="true" />
                           <span>{act.label}</span>
                         </button>
                       )
@@ -201,7 +201,7 @@ export function CommandPalette({
               )}
 
               {matchedItems.length === 0 && matchedActions.length === 0 && (
-                <div className="py-8 text-center text-[13px] text-[#466D5B]">
+                <div className="py-8 text-center text-[13px] text-[var(--theme-ink-muted)]">
                   No matching items or actions
                 </div>
               )}

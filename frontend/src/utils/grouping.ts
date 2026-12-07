@@ -154,19 +154,19 @@ export function formatDueChip(
 }
 
 const SUBJECT_PALETTES = [
-  'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]',
-  'bg-[#F0FDF4] border-[#BBF7D0] text-[#166534]',
-  'bg-[#F0FDFA] border-[#99F6E4] text-[#115E59]',
-  'bg-[#F7FEE7] border-[#D9F99D] text-[#3F6212]',
-  'bg-[#EBF7EE] border-[#B6D9C0] text-[#1E4D36]',
-  'bg-[#E6F4F1] border-[#A9DDD3] text-[#0F5257]',
+  'bg-[var(--theme-badge-bg)] border-[var(--theme-badge-border)] text-[var(--theme-accent-hover)]',
+  'bg-[var(--theme-surface-tint)] border-[var(--theme-border)] text-[var(--theme-ink-body)]',
+  'bg-[var(--theme-chip-active-bg)] border-[var(--theme-border-strong)] text-[var(--theme-ink)]',
+  'bg-[var(--theme-surface-soft)] border-[var(--theme-border-strong)] text-[var(--theme-accent-mid)]',
+  'bg-[var(--theme-surface-tint)] border-[var(--theme-badge-border)] text-[var(--theme-ink-strong)]',
+  'bg-[var(--theme-badge-bg)] border-[var(--theme-border)] text-[var(--theme-ink-body)]',
 ]
 
 /**
  * Deterministic muted botanical tint per subject (max 6) so subjects scan cleanly without competing with amber.
  */
 export function getSubjectChipClass(subject: string | null): string {
-  if (!subject) return 'bg-[#EDF7F0] border-[#B7D4C0] text-[#1F4736]'
+  if (!subject) return 'bg-[var(--theme-surface-tint)] border-[var(--theme-border)] text-[var(--theme-ink-body)]'
   let hash = 0
   for (let i = 0; i < subject.length; i++) {
     hash = (hash * 31 + subject.charCodeAt(i)) >>> 0
