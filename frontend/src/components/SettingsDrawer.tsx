@@ -254,12 +254,8 @@ export function SettingsDrawer({
                   Shortcuts
                 </h3>
                 <div className="grid grid-cols-2 gap-y-2 gap-x-3 rounded-2xl bg-[var(--theme-surface-soft)] p-3.5 text-[12.5px] text-[var(--theme-ink-body)]">
-                  <span>Command palette</span>
-                  <span className="text-right font-mono font-medium text-[var(--theme-ink)]">⌘K / Ctrl+K</span>
                   <span>Search items</span>
                   <span className="text-right font-mono font-medium text-[var(--theme-ink)]">/</span>
-                  <span>Quick add task</span>
-                  <span className="text-right font-mono font-medium text-[var(--theme-ink)]">N</span>
                   <span>Sync Telegram</span>
                   <span className="text-right font-mono font-medium text-[var(--theme-ink)]">S</span>
                 </div>

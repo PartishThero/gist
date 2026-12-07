@@ -234,7 +234,7 @@ export function FilterBar({
             aria-label="Search updates"
             value={filters.q}
             onChange={(e) => onChange({ q: e.target.value })}
-            placeholder="Search jury, subject, sender, PDF… (press /)"
+            placeholder="Search..."
             className="w-full h-full bg-transparent pl-9 pr-3 text-[13.5px] text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)]"
           />
         </div>

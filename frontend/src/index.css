@@ -496,14 +496,13 @@
   }
 }
 
-/* Wide desktop (>= 1440px): constrain main grid inside full-bleed canvas without dead glass wings */
+/* Wide desktop (>= 1440px): full-bleed edge-to-edge workspace */
 @media (min-width: 1440px) and (min-height: 580px) {
   .app-shell-grid {
-    max-width: 1420px;
-    margin-inline: auto;
-    grid-template-columns: 330px minmax(0, 1fr);
-    gap: 24px;
-    padding: 24px;
+    width: 100%;
+    grid-template-columns: 328px minmax(0, 1fr);
+    gap: 20px;
+    padding: 20px;
   }
 }
 

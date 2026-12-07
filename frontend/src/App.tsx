@@ -8,25 +8,19 @@ import {
   Layers,
   Link2,
   Loader2,
-  Maximize2,
-  Minimize2,
   PackageSearch,
   RefreshCw,
   RotateCcw,
-  Search,
   Settings,
-  Sparkles,
   Trash2,
 } from 'lucide-react'
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnalogClockCard } from './components/AnalogClockCard'
 import { AnimatedRow, CountUp } from './components/AnimatedPrimitives'
-import { CommandPalette } from './components/CommandPalette'
 import { ConnectionsModal } from './components/ConnectionsModal'
 import { FilterBar, type FilterState } from './components/FilterBar'
 import { MiniCalendarCard } from './components/MiniCalendarCard'
-import { QuickAddInput } from './components/QuickAddInput'
 import { SettingsDrawer } from './components/SettingsDrawer'
 import { TodaySummaryCard } from './components/TodaySummaryCard'
 import { type EditFieldsPayload, UpdateRow } from './components/UpdateRow'
@@ -35,7 +29,6 @@ import {
   type StatelessSyncResponse,
   computeBootstrap,
   createEmptyWorkspace,
-  createPersonalTodoItem,
   loadWorkspace,
   mergeSyncResponse,
   saveWorkspace,
@@ -111,7 +104,6 @@ export default function App() {
   workspaceRef.current = workspace
   const [section, setSection] = useState<SectionKey>('all')
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS)
-  const [focusMode, setFocusMode] = useState(false)
   const [analogClockEnabled, setAnalogClockEnabled] = useState(() =>
     loadBoolPref('gist_analog_clock', true)
   )
@@ -127,7 +119,6 @@ export default function App() {
     tab: 'telegram' | 'gemini' | 'groups'
   }>({ open: false, tab: 'telegram' })
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [paletteOpen, setPaletteOpen] = useState(false)
   const [mobileCalendarOpen, setMobileCalendarOpen] = useState(false)
   const [nowTick, setNowTick] = useState(() => new Date())
 
@@ -190,17 +181,12 @@ export default function App() {
 
   const hasAnyActiveFilter = hasNarrowingFilter || filters.scope === 'all'
 
-  const visibleItems = useMemo(() => {
-    if (!focusMode) return items
-    return items.filter((item) => item.lifecycle === 'overdue' || item.lifecycle === 'today')
-  }, [items, focusMode])
-
   const grouped = useMemo(
     () =>
-      groupUpdatesByLifecycle(visibleItems, {
-        focusedOnly: !focusMode && !hasNarrowingFilter && filters.scope === 'focused',
+      groupUpdatesByLifecycle(items, {
+        focusedOnly: !hasNarrowingFilter && filters.scope === 'focused',
       }),
-    [visibleItems, focusMode, hasNarrowingFilter, filters.scope]
+    [items, hasNarrowingFilter, filters.scope]
   )
 
   const flatVisibleItems = useMemo(() => {
@@ -230,7 +216,6 @@ export default function App() {
 
   const clearAllFilters = useCallback(() => {
     setFilters(DEFAULT_FILTERS)
-    setFocusMode(false)
   }, [])
 
   const handleSyncNow = useCallback(
@@ -313,24 +298,6 @@ export default function App() {
       }
     },
     [workspace, updateWorkspace, showToast]
-  )
-
-  const handleAddPersonalTodo = useCallback(
-    async (payload: { title: string; due_date: string | null; due_time: string | null }) => {
-      const targetSection = section === 'all' ? 'academic' : section
-      const item = createPersonalTodoItem({
-        title: payload.title,
-        due_date: payload.due_date,
-        due_time: payload.due_time,
-        section: targetSection,
-      })
-      updateWorkspace((prev) => ({
-        ...prev,
-        updates: [item, ...prev.updates],
-      }))
-      showToast(`Added "${item.title}"`)
-    },
-    [section, updateWorkspace, showToast]
   )
 
   const handleStatusChange = useCallback(
@@ -595,25 +562,11 @@ export default function App() {
         target?.tagName === 'SELECT' ||
         target?.isContentEditable
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        setPaletteOpen((open) => !open)
-        return
-      }
-
-      if (inInput || connectionsModal.open || settingsOpen || paletteOpen) return
+      if (inInput || connectionsModal.open || settingsOpen) return
 
       if (e.key === '/') {
         e.preventDefault()
         searchRef.current?.focus()
-      } else if (e.key.toLowerCase() === 'n') {
-        const quickAddInput = document.querySelector<HTMLInputElement>(
-          'input[aria-label="Add a personal todo"]'
-        )
-        if (quickAddInput) {
-          e.preventDefault()
-          quickAddInput.focus()
-        }
       } else if (e.key.toLowerCase() === 's') {
         e.preventDefault()
         void handleSyncNow()
@@ -635,7 +588,6 @@ export default function App() {
   }, [
     connectionsModal.open,
     settingsOpen,
-    paletteOpen,
     flatVisibleItems.length,
     focusedIndex,
     handleSyncNow,
@@ -653,85 +605,8 @@ export default function App() {
   return (
     <div className="min-h-dvh w-full app-viewport glass-shell">
       <div className="w-full min-h-dvh app-shell-grid">
-        {/* Left Sidebar */}
+        {/* Left Sidebar: Clock + Calendar only */}
         <aside className="flex flex-col gap-3.5 app-sidebar-scroll">
-          {/* Brand & Workspace Header */}
-          <div className="rounded-[20px] glass-card px-4 py-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--theme-accent)] text-[var(--theme-accent-ink)] shadow-xs">
-                    <Sparkles className="h-3.5 w-3.5" />
-                  </span>
-                  <h1 className="truncate text-[16px] font-bold tracking-tight text-[var(--theme-ink)]">
-                    Gist
-                  </h1>
-                </div>
-                <p className="mt-1 truncate text-[12px] text-[var(--theme-ink-muted)]">
-                  {statusInfo.group_title || 'Telegram Planner'} · Local Browser
-                </p>
-              </div>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setConnectionsModal({ open: true, tab: 'telegram' })}
-                  title="Connections & API Keys"
-                  aria-label="Open connections"
-                  className="rounded-xl p-2 ui-btn-tonal text-[var(--theme-ink-muted)]"
-                >
-                  <Link2 className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen(true)}
-                  title="Settings"
-                  aria-label="Open settings"
-                  className="rounded-xl p-2 ui-btn-tonal text-[var(--theme-ink-muted)]"
-                >
-                  <Settings className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Sync Status & Action */}
-            <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--theme-border-subtle)] pt-2.5">
-              <div className="min-w-0 text-[12px] text-[var(--theme-ink-muted)]">
-                <p className="truncate font-medium text-[var(--theme-ink-body)] tabular-nums">
-                  {syncing ? 'Syncing groups…' : syncAgeLabel}
-                </p>
-                {statusInfo.last_error && (
-                  <p className="truncate text-[var(--theme-danger-ink)]" title={statusInfo.last_error}>
-                    {statusInfo.last_error}
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  data-active={mobileCalendarOpen || Boolean(filters.selectedDate)}
-                  onClick={() => setMobileCalendarOpen((v) => !v)}
-                  className="inline-flex sm:hidden items-center gap-1 rounded-xl px-2.5 py-1.5 text-[12px] font-medium ui-btn-tonal"
-                >
-                  <CalendarDays className="h-3.5 w-3.5" />
-                  <span>{filters.selectedDate ? 'Date' : 'Cal'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSyncNow()}
-                  disabled={syncing}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12px] ui-btn-primary shadow-xs"
-                >
-                  {syncing ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  <span>{syncing ? 'Syncing…' : 'Sync'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
           <div className="flex flex-col gap-3.5 tablet-widgets-grid">
             {/* Clock / Today Card */}
             {analogClockEnabled ? (
@@ -741,15 +616,12 @@ export default function App() {
                 dueTodayCount={counts.due_today}
                 urgentCount={counts.urgent}
                 onFilterOverdue={() => {
-                  setFocusMode(true)
-                  updateFilters({ selectedDate: null, urgentOnly: false })
+                  updateFilters({ selectedDate: null, urgentOnly: false, scope: 'focused' })
                 }}
                 onFilterToday={() => {
-                  setFocusMode(false)
                   updateFilters({ selectedDate: formatIsoInTz(new Date(), timezone) })
                 }}
                 onFilterUrgent={() => {
-                  setFocusMode(false)
                   updateFilters({ urgentOnly: !filters.urgentOnly })
                 }}
               />
@@ -760,19 +632,32 @@ export default function App() {
                 dueTodayCount={counts.due_today}
                 urgentCount={counts.urgent}
                 onFilterOverdue={() => {
-                  setFocusMode(true)
-                  updateFilters({ selectedDate: null, urgentOnly: false })
+                  updateFilters({ selectedDate: null, urgentOnly: false, scope: 'focused' })
                 }}
                 onFilterToday={() => {
-                  setFocusMode(false)
                   updateFilters({ selectedDate: formatIsoInTz(new Date(), timezone) })
                 }}
                 onFilterUrgent={() => {
-                  setFocusMode(false)
                   updateFilters({ urgentOnly: !filters.urgentOnly })
                 }}
               />
             )}
+
+            {/* Mobile calendar toggle (< 640px) */}
+            <div className="flex sm:hidden items-center justify-between gap-2">
+              <p className="truncate text-[12px] text-[var(--theme-ink-muted)] tabular-nums">
+                {syncing ? 'Syncing groups…' : syncAgeLabel}
+              </p>
+              <button
+                type="button"
+                data-active={mobileCalendarOpen || Boolean(filters.selectedDate)}
+                onClick={() => setMobileCalendarOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12px] font-medium ui-btn-tonal"
+              >
+                <CalendarDays className="h-3.5 w-3.5" />
+                <span>{mobileCalendarOpen ? 'Hide calendar' : 'Calendar'}</span>
+              </button>
+            </div>
 
             {/* Mini Calendar (collapsible on phones, always visible on >=640px tablets & desktop) */}
             <div className={mobileCalendarOpen ? 'block' : 'hidden sm:block'}>
@@ -787,10 +672,10 @@ export default function App() {
           </div>
         </aside>
 
-        {/* Main Content */}
+        {/* Main Content: fills full right pane width */}
         <main className="flex min-w-0 flex-1 flex-col rounded-[22px] glass-panel p-3.5 sm:p-5 app-main-pane">
-          <div className="mx-auto flex w-full max-w-[1040px] flex-1 flex-col min-h-0">
-            {/* Top Navigation Bar */}
+          <div className="flex w-full flex-1 flex-col min-h-0">
+            {/* Top Navigation Bar: Section tabs on left; Connections, Settings & Sync on right */}
             <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5">
               <LayoutGroup id="section-tabs">
                 <nav
@@ -851,27 +736,62 @@ export default function App() {
                   </button>
                 )}
 
+                <span
+                  className="hidden xl:inline text-[12px] text-[var(--theme-ink-muted)] mr-1 tabular-nums"
+                  title={statusInfo.last_error || syncAgeLabel}
+                >
+                  {syncing ? 'Syncing…' : syncAgeLabel}
+                </span>
+
                 <button
                   type="button"
-                  onClick={() => setFocusMode((f) => !f)}
-                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px] font-semibold ${
-                    focusMode ? 'ui-btn-primary' : 'ui-btn-tonal'
-                  }`}
+                  onClick={() => setConnectionsModal({ open: true, tab: 'telegram' })}
+                  title="Connections & Sources"
+                  aria-label="Open connections"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px] font-medium ui-btn-tonal"
                 >
-                  {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                  <span>{focusMode ? 'Exit Focus' : 'Today Focus'}</span>
+                  <Link2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Connections</span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setPaletteOpen(true)}
-                  aria-label="Quick search palette"
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12.5px] font-medium ui-btn-tonal text-[var(--theme-ink-muted)]"
+                  onClick={() => setSettingsOpen(true)}
+                  title="Settings"
+                  aria-label="Open settings"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px] font-medium ui-btn-tonal"
                 >
-                  <Search className="h-3.5 w-3.5" />
-                  <kbd className="hidden sm:inline font-mono text-[11px]">⌘K</kbd>
+                  <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">Settings</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSyncNow()}
+                  disabled={syncing}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[12.5px] ui-btn-primary shadow-xs"
+                >
+                  {syncing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{syncing ? 'Syncing…' : 'Sync'}</span>
                 </button>
               </div>
+            </div>
+
+            {/* Search bar + Filter controls directly beneath section tabs */}
+            <div className="mt-3">
+              <FilterBar
+                filters={filters}
+                availableSubjects={counts.subjects}
+                availableSenders={counts.senders}
+                availableGroups={statusInfo.monitored_groups}
+                searchRef={searchRef}
+                onChange={updateFilters}
+                onClearAll={clearAllFilters}
+              />
             </div>
 
             {/* Setup Guide Banner (non-blocking) */}
@@ -922,20 +842,6 @@ export default function App() {
               </div>
             )}
 
-            {/* Quick-Add + FilterBar */}
-            <div className="mt-3 space-y-2.5">
-              <QuickAddInput timezone={timezone} onAddPersonalTodo={handleAddPersonalTodo} />
-              <FilterBar
-                filters={filters}
-                availableSubjects={counts.subjects}
-                availableSenders={counts.senders}
-                availableGroups={statusInfo.monitored_groups}
-                searchRef={searchRef}
-                onChange={updateFilters}
-                onClearAll={clearAllFilters}
-              />
-            </div>
-
             {/* Toast */}
             <AnimatePresence>
               {toast && (
@@ -983,11 +889,9 @@ export default function App() {
                   <p className="text-[15.5px] font-semibold text-[var(--theme-ink)]">
                     {hasAnyActiveFilter
                       ? 'No updates match these filters'
-                      : focusMode
-                        ? 'All caught up for today'
-                        : filters.scope === 'focused'
-                          ? 'All caught up for the next 7 days'
-                          : 'No updates here yet — add a task above or sync a Telegram group.'}
+                      : filters.scope === 'focused'
+                        ? 'All caught up for the next 7 days'
+                        : 'No updates here yet — sync a Telegram group to pull updates.'}
                   </p>
                   <p className="text-[12.5px] text-[var(--theme-ink-muted)]">
                     {hasAnyActiveFilter
@@ -1004,7 +908,7 @@ export default function App() {
                         Clear filters
                       </button>
                     )}
-                    {!focusMode && filters.scope === 'focused' && counts.undated > 0 && (
+                    {filters.scope === 'focused' && counts.undated > 0 && (
                       <button
                         type="button"
                         onClick={() => updateFilters({ scope: 'all' })}
@@ -1012,15 +916,6 @@ export default function App() {
                       >
                         <span>{counts.undated} undated items</span>
                         <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    {focusMode && (
-                      <button
-                        type="button"
-                        onClick={() => setFocusMode(false)}
-                        className="min-h-[38px] rounded-xl px-3.5 py-1.5 text-[12.5px] font-medium ui-btn-tonal"
-                      >
-                        Exit focus mode
                       </button>
                     )}
                   </div>
@@ -1234,7 +1129,7 @@ export default function App() {
                           All caught up
                           {statusInfo.last_synced_at
                             ? ` · Synced ${formatRelativeAge(statusInfo.last_synced_at, nowTick)}`
-                            : ' · Ready for quick tasks or Telegram sync'}
+                            : ' · Ready for Telegram sync'}
                         </span>
                       </div>
                     </motion.div>
@@ -1269,32 +1164,6 @@ export default function App() {
         }}
         onOpenConnections={(tab) => setConnectionsModal({ open: true, tab })}
         onClose={() => setSettingsOpen(false)}
-      />
-
-      <CommandPalette
-        open={paletteOpen}
-        updates={visibleItems}
-        onClose={() => setPaletteOpen(false)}
-        onSelectSection={(sec) => {
-          setSection(sec)
-          setPaletteOpen(false)
-        }}
-        onSelectItem={(item) => {
-          updateFilters({ q: item.title, scope: 'all' })
-          setPaletteOpen(false)
-        }}
-        onSyncNow={() => {
-          setPaletteOpen(false)
-          void handleSyncNow()
-        }}
-        onToggleFocusMode={() => {
-          setFocusMode((f) => !f)
-          setPaletteOpen(false)
-        }}
-        onOpenSettings={() => {
-          setPaletteOpen(false)
-          setSettingsOpen(true)
-        }}
       />
     </div>
   )
