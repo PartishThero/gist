@@ -16,13 +16,16 @@ LOW_SIGNAL_EXACT = {
 
 KEEP_SIGNAL_RE = re.compile(
     r"(https?://|t\.me/|forms\.gle|docs\.google|drive\.google|\.pdf\b|\.docx?\b|\.pptx?\b|\.xlsx?\b|"
-    r"\b(kal|parso|aaj|subah|shaam|sham|raat|baje|today|tomorrow|tmrw|tonight|"
+    r"\b(kal|parso|aaj|subah|shaam|sham|raat|baje|today|tomorrow|tmrw|tomo|tonight|"
     r"mon|monday|tue|tuesday|wed|wednesday|thu|thursday|fri|friday|sat|saturday|sun|sunday|"
-    r"jury|viva|exam|quiz|test|midsem|endsem|lab|class|lec|lecture|studio|room|"
-    r"cancel|cancelled|postpone|postponed|reschedule|rescheduled|shift|shifted|prepone|preponed|"
+    r"jury|viva|exam|quiz|test|midsem|endsem|lab|class|lec|lecture|studio|room|hall|venue|auditorium|amphitheat(?:er|re)|"
+    r"cancel|cancelled|canceled|postpone|postponed|reschedule|rescheduled|shift|shifted|prepone|preponed|changed?|confirmed?|"
     r"submit|submission|deadline|due|extended|extension|cutoff|mandatory|compulsory|"
+    r"bring|collect|verify|correct|fill|sheet|admit|session|semester|sem|module|schedule|timetable|"
+    r"materials?|notice|circular|update|important|meeting|field\s*visit|visit|trip|"
     r"form|link|pdf|notes|slides|syllabus|rubric|pyq|assignment|attendance|holiday|"
     r"lost|found|event|hackathon|workshop|audition|registration|register)\b|"
+    r"\b(?:in|at|to|room|hall|class|sec|section)\s+\d{2,4}\b|"
     r"\d{1,2}(:\d{2})?\s*(am|pm)|\d{1,2}[/-]\d{1,2})",
     re.IGNORECASE,
 )

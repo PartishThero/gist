@@ -148,7 +148,7 @@ function computeLifecycle(
   item: Pick<PulseUpdate, 'kind' | 'status' | 'due_date' | 'due_time' | 'msg_timestamp' | 'acknowledged_at'>,
   timezone = 'Asia/Kolkata',
   now = new Date(),
-  infoArchiveDays = 7
+  infoArchiveDays = 14
 ): LifecycleBucket {
   if (item.status === 'done' || item.acknowledged_at) {
     return 'past'
@@ -158,11 +158,12 @@ function computeLifecycle(
 
   if (item.due_date) {
     const diffDays = daysBetweenIsoDates(item.due_date, todayIso)
-    const isPassed =
-      diffDays < 0 || (diffDays === 0 && Boolean(item.due_time) && nowHm > String(item.due_time).slice(0, 5))
-
-    if (isPassed) {
-      return item.kind === 'deadline' ? 'overdue' : 'past'
+    if (item.kind === 'deadline') {
+      const deadlinePassed =
+        diffDays < 0 || (diffDays === 0 && Boolean(item.due_time) && nowHm > String(item.due_time).slice(0, 5))
+      if (deadlinePassed) return 'overdue'
+    } else if (diffDays < 0) {
+      return 'past'
     }
     if (diffDays === 0) return 'today'
     if (diffDays === 1) return 'tomorrow'
@@ -550,6 +551,10 @@ export function mergeSyncResponse(ws: LocalWorkspace, syncRes: StatelessSyncResp
             },
           }
         } else {
+          const incomingMs = new Date(incoming.msg_timestamp).getTime()
+          const targetMs = new Date(target.msg_timestamp).getTime()
+          const useIncomingSource =
+            !Number.isNaN(incomingMs) && (Number.isNaN(targetMs) || incomingMs >= targetMs)
           nextUpdates[idx] = {
             ...target,
             title: incoming.title,
@@ -558,6 +563,14 @@ export function mergeSyncResponse(ws: LocalWorkspace, syncRes: StatelessSyncResp
             event_date: incoming.due_date,
             due_time: incoming.due_time,
             urgency: incoming.urgency,
+            msg_timestamp: useIncomingSource ? incoming.msg_timestamp : target.msg_timestamp,
+            original_excerpt: useIncomingSource
+              ? incoming.original_excerpt || target.original_excerpt
+              : target.original_excerpt,
+            sender_name: useIncomingSource ? incoming.sender_name || target.sender_name : target.sender_name,
+            telegram_link: useIncomingSource
+              ? incoming.telegram_link || target.telegram_link
+              : target.telegram_link,
             last_seen_at: nowIso,
             history: [
               ...target.history,
@@ -608,6 +621,25 @@ export function mergeSyncResponse(ws: LocalWorkspace, syncRes: StatelessSyncResp
         last_seen_at: nowIso,
       }
       continue
+    }
+
+    // 2b. Deduplicate identical auto-forwarded channel announcements across monitored groups
+    const normExcerpt = (incoming.original_excerpt || '').trim().toLowerCase()
+    const normAtt = (incoming.attachment_name || '').trim().toLowerCase()
+    const inMs = new Date(incoming.msg_timestamp).getTime()
+    if ((normExcerpt.length >= 24 || normAtt) && !Number.isNaN(inMs)) {
+      const dupForward = nextUpdates.some((u) => {
+        if (u.group_id === incoming.group_chat_id) return false
+        const uMs = new Date(u.msg_timestamp).getTime()
+        if (Number.isNaN(uMs) || Math.abs(inMs - uMs) > 15 * 60 * 1000) return false
+        const sameExcerpt =
+          normExcerpt.length >= 24 && (u.original_excerpt || '').trim().toLowerCase() === normExcerpt
+        const sameAtt = Boolean(normAtt) && (u.attachment_name || '').trim().toLowerCase() === normAtt
+        return sameExcerpt || sameAtt
+      })
+      if (dupForward) {
+        continue
+      }
     }
 
     // 3. Insert fresh extracted item

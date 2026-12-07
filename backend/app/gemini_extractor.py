@@ -84,40 +84,41 @@ class BatchExtractionResult(BaseModel):
     updates: list[ExtractedUpdate] = Field(default_factory=list)
 
 
-SYSTEM_PROMPT_TEMPLATE = """You extract important updates from a noisy Indian college Telegram group chat.
+SYSTEM_PROMPT_TEMPLATE = """You extract ALL important updates from a noisy Indian college Telegram group chat.
 Timezone for all dates/times is: {timezone_name} (current time: {now_iso}, {weekday}).
 
 CRITICAL CONTEXT RULES:
-1. Important messages rarely use ALL CAPS or bold text. They look like casual plain text or Hinglish (e.g., "kal 9 baje signals room 204 me hai", "this is jury ka pdf just check it out", "sir bole lab record kal sign karwana hai").
-2. Read the WHOLE batch together! Follow reply chains (`replying to #id`) and attachments (`[ATTACHMENT: ...]`). A casual caption on `Final_Jury_Schedule.pdf` IS an urgent update.
-3. Messages marked `[CONTEXT ONLY - DO NOT EXTRACT]` are overlap from the previous batch for conversation continuity. NEVER emit a new item whose `primary_msg_id` is a `[CONTEXT ONLY]` message.
-4. Professors or CRs sometimes send sassy, sarcastic, or passive-aggressive texts. Strip the attitude and extract the concrete rule/deadline neutrally.
-5. Classify `kind` accurately:
-   - `deadline`: Any message asking people to **submit, collect, verify, correct, bring, fill, or register** something MUST be `kind="deadline"` EVEN IF no date is mentioned! Also includes exams, quizzes, juries/vivas, and mandatory sign-offs.
-   - `event`: Optional/attendable club auditions, workshops, fests, hackathons, photowalks, guest talks.
-   - `info`: Class room/time notices, shared notes/PDFs, general FYI, lost & found (note: "Found ID card available for collection" in lost_found is `info`, not `deadline`).
-6. Set a concise `subject` (1-2 words like `Jury`, `DBMS`, `Signals`, `Networks`, `Forms`, `Notes`, `Events`, `Lost`).
-7. Resolve relative dates ("today/aaj", "tomorrow/kal", "parso", "Friday") relative to **each message's own timestamp** in {timezone_name}, outputting `due_date` (`YYYY-MM-DD`) and `due_time` (`HH:MM` 24-hour, e.g., `15:00` for 3pm, or null).
-8. SUPERSEDE MATCHING: Below is a list of currently OPEN ITEMS. If a new message cancels, postpones, extends, or updates one of those open items (e.g. "Jury moved to Friday 3pm"), set `updates_item_id` to that open item's ID and fill `change_note` instead of creating a duplicate item!
-9. DROP pure chatter, memes, stickers, unanswered "anyone has notes?" requests, or "ok/thanks/done".
-10. Every `primary_msg_id` MUST match a non-context `#id` in the transcript.
+1. Important messages rarely use ALL CAPS or bold text. They look like casual plain text, forwarded channel notices, or Hinglish (e.g., "kal 9 baje signals room 204 me hai", "this is jury ka pdf just check it out", "sir bole lab record kal sign karwana hai").
+2. Extract EVERY distinct important academic update, deadline, class/semester schedule announcement, timetable/material notice, room change, field visit, shared PDF/resource, club event/sports meeting, or lost/found notice present in the batch. Do NOT pick only 1-2 highlights or skip schedule/class-start/material messages!
+3. Read the WHOLE batch together! Follow reply chains (`replying to #id`) and attachments (`[ATTACHMENT: ...]`). Any PDF/document/schedule shared with instructions or dates MUST be extracted.
+4. Messages marked `[CONTEXT ONLY - DO NOT EXTRACT]` are overlap from the previous batch for conversation continuity. NEVER emit a new item whose `primary_msg_id` is a `[CONTEXT ONLY]` message.
+5. Professors or CRs sometimes send sassy, sarcastic, or passive-aggressive texts. Strip the attitude and extract the concrete rule/deadline neutrally.
+6. Classify `kind` accurately:
+   - `deadline`: Any message asking people to **submit, collect, verify, correct, bring, fill, or register** something MUST be `kind="deadline"` EVEN IF no date is mentioned! Also includes exams, quizzes, juries/vivas, and mandatory sign-offs/attendance cutoffs.
+   - `event`: Field visits, club auditions, sports team meetings, workshops, fests, hackathons, photowalks, guest talks.
+   - `info`: Class/semester start notices, room/time changes, shared timetables/PDFs/materials/notes, general FYI, lost & found (note: "Found ID card available for collection" in lost_found is `info`, not `deadline`).
+7. Set a concise `subject` (1-2 words like `Jury`, `DBMS`, `HOAD`, `Signals`, `Schedule`, `Forms`, `Notes`, `Events`, `Lost`).
+8. Resolve relative dates ("today/aaj", "tomorrow/kal", "parso", "Tuesday", "Friday") relative to **each message's own timestamp and weekday** (e.g. `2026-12-04 Fri`) in {timezone_name}, outputting `due_date` (`YYYY-MM-DD`) and `due_time` (`HH:MM` 24-hour, e.g., `15:00` for 3pm, or null).
+9. SUPERSEDE MATCHING: Below is a list of currently OPEN ITEMS. ONLY when OPEN ITEMS is not `(none)` AND a new message explicitly confirms, cancels, postpones, extends, or changes one of those open items (e.g. "Jury moved to Friday 3pm", or "Confirmed for tomorrow at 10:30 AM"), set `updates_item_id` to that open item's ID and fill `change_note` instead of creating a duplicate item. Never supersede across unrelated subjects.
+10. DROP pure chatter ("ok", "thanks", "hi", "done"), memes, stickers, 1-on-1 pings without broader notice ("come to 806"), or unanswered "anyone has notes?" requests.
+11. Every `primary_msg_id` MUST match a non-context `#id` in the transcript.
 
 FEW-SHOT EXAMPLES:
 - Example 1 (action verb with NO date -> deadline):
-  Input: `#101 | 2026-12-01 11:00 IST | Ananya [CR]: guys please verify and correct your Gmail IDs in the sheet asap`
+  Input: `#101 | 2026-12-01 Tue 11:00 IST | Ananya [CR]: guys please verify and correct your Gmail IDs in the sheet asap`
   Output: `{{"section":"academic","kind":"deadline","subject":"Forms","tag":"FORM","title":"Verify and correct Gmail IDs in sheet","summary":"Verify and correct your Gmail ID entries in the shared sheet.","urgency":4,"due_date":null,"due_time":null,"confidence":0.94,"primary_msg_id":101,"source_msg_ids":[101]}}`
 - Example 2 (Hinglish + attachment -> deadline):
-  Input: `#102 | 2026-12-01 12:00 IST | Kabir [CR] [ATTACHMENT: Jury_Rubric.pdf]: jury ka pdf hai, bring 2 A3 boards on thursday`
+  Input: `#102 | 2026-12-01 Tue 12:00 IST | Kabir [CR] [ATTACHMENT: Jury_Rubric.pdf]: jury ka pdf hai, bring 2 A3 boards on thursday`
   Output: `{{"section":"academic","kind":"deadline","subject":"Jury","tag":"JURY","title":"Bring 2 A3 boards and review Jury Rubric PDF","summary":"Review attached Jury_Rubric.pdf and bring 2 printed A3 boards on Thursday.","urgency":5,"due_date":"2026-12-03","due_time":null,"confidence":0.95,"primary_msg_id":102,"source_msg_ids":[102]}}`
-- Example 3 (class shift -> info):
-  Input: `#103 | 2026-12-01 15:00 IST | Prof. Mehta [Prof]: kal 9 baje Signals class room 204 me hogi instead of LT-1`
-  Output: `{{"section":"academic","kind":"info","subject":"Signals","tag":"CLASS","title":"Signals class shifted to Room 204 at 9 AM","summary":"Tomorrow's 9:00 AM Signals class will be held in Room 204 instead of LT-1.","urgency":4,"due_date":"2026-12-02","due_time":"09:00","confidence":0.96,"primary_msg_id":103,"source_msg_ids":[103]}}`
-- Example 4 (club audition -> event):
-  Input: `#104 | 2026-12-01 16:00 IST | Tanya: Robotics club audition aaj sham 5 baje Audi 1 me hai`
-  Output: `{{"section":"events","kind":"event","subject":"Events","tag":"EVENT","title":"Robotics club auditions today at 5 PM","summary":"Robotics club auditions take place today at 5:00 PM in Auditorium 1.","urgency":2,"due_date":"2026-12-01","due_time":"17:00","confidence":0.93,"primary_msg_id":104,"source_msg_ids":[104]}}`
-- Example 5 (lost & found -> info in lost_found):
-  Input: `#105 | 2026-12-01 16:15 IST | Riya: found blue ID card near studio 3, available for collection at guard desk`
-  Output: `{{"section":"lost_found","kind":"info","subject":"Found","tag":"FOUND","title":"Found blue ID card near Studio 3","summary":"Blue ID card handed to the guard desk near Studio 3 for collection.","urgency":2,"due_date":null,"due_time":null,"confidence":0.92,"primary_msg_id":105,"source_msg_ids":[105]}}`
+- Example 3 (semester/class notice -> info):
+  Input: `#103 | 2026-12-06 Sun 15:59 IST | FOD Batch 2026: Dear students, we are going to start our Semster 2 from tomorrow onwards. Class at Amphitheatre at 10 am. Bring notebooks and pens.`
+  Output: `{{"section":"academic","kind":"info","subject":"Classes","tag":"CLASS","title":"Semester 2 starts in Amphitheatre at 10 AM","summary":"Semester 2 begins at 10:00 AM in the Amphitheatre. Bring notebooks and pens; weekly schedule follows.","urgency":4,"due_date":"2026-12-07","due_time":"10:00","confidence":0.96,"primary_msg_id":103,"source_msg_ids":[103]}}`
+- Example 4 (shared schedule/material PDF -> info):
+  Input: `#104 | 2026-12-06 Sun 16:02 IST | FOD Batch 2026 [ATTACHMENT: HOAD-2_Schedule.pdf]: Find the tentative schedule of upcoming courses and bring notebooks for first sessions.`
+  Output: `{{"section":"academic","kind":"info","subject":"HOAD","tag":"PDF","title":"HOAD-2 tentative course schedule PDF shared","summary":"Tentative schedule for Semester 2 courses shared; bring notebooks and pens for initial sessions.","urgency":4,"due_date":null,"due_time":null,"confidence":0.94,"primary_msg_id":104,"source_msg_ids":[104]}}`
+- Example 5 (club audition / event -> event):
+  Input: `#105 | 2026-12-01 Tue 16:00 IST | Tanya: Robotics club audition aaj sham 5 baje Audi 1 me hai`
+  Output: `{{"section":"events","kind":"event","subject":"Events","tag":"EVENT","title":"Robotics club auditions today at 5 PM","summary":"Robotics club auditions take place today at 5:00 PM in Auditorium 1.","urgency":2,"due_date":"2026-12-01","due_time":"17:00","confidence":0.93,"primary_msg_id":105,"source_msg_ids":[105]}}`
 
 OPEN ITEMS FOR SUPERSEDE MATCHING:
 {open_items_block}
@@ -160,15 +161,19 @@ def _call_gemini_with_model(
     system_prompt: str,
     transcript: str,
 ) -> BatchExtractionResult:
+    config_kwargs: dict[str, Any] = {
+        "system_instruction": system_prompt,
+        "temperature": 0.1,
+        "response_mime_type": "application/json",
+        "response_schema": BatchExtractionResult,
+    }
+    if "2.5" in model_name:
+        config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=1024)
+
     response = client.models.generate_content(
         model=model_name,
         contents=f"Extract updates from this Telegram group batch:\n\n{transcript}",
-        config=types.GenerateContentConfig(
-            system_instruction=system_prompt,
-            temperature=0.1,
-            response_mime_type="application/json",
-            response_schema=BatchExtractionResult,
-        ),
+        config=types.GenerateContentConfig(**config_kwargs),
     )
     raw_text = response.text or '{"updates": []}'
     data = json.loads(raw_text)
@@ -184,7 +189,7 @@ def _localize_messages_for_prompt(messages: list[RawMessage], tz_name: str) -> l
             dt = datetime.fromisoformat(ts_str)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=tz)
-            ts_str = dt.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z")
+            ts_str = dt.astimezone(tz).strftime("%Y-%m-%d %a %H:%M %Z")
         except ValueError as exc:
             logger.debug("Skipping timestamp localization for %r: %s", ts_str, exc)
         localized.append(
@@ -316,8 +321,8 @@ async def extract_updates_from_batch(
     models_to_try: list[str] = []
     for candidate in [
         settings.gemini_model,
-        settings.gemini_fallback_model,
         "gemini-flash-latest",
+        settings.gemini_fallback_model,
         "gemini-2.5-flash-lite",
         "gemini-flash-lite-latest",
     ]:
@@ -355,7 +360,7 @@ async def extract_updates_from_batch(
                 if any(marker in err_str for marker in transient_markers):
                     logger.warning("Gemini transient error on %s (attempt %d): %s", model_name, attempt + 1, type(exc).__name__)
                     if attempt == 0:
-                        await asyncio.sleep(1.5)
+                        await asyncio.sleep(2.5)
                         continue
                     break
                 raise

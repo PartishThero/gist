@@ -60,6 +60,7 @@ class SyncGroupInput(BaseModel):
 
 class OpenItemInput(BaseModel):
     id: str
+    group_id: str | None = None
     kind: str = "info"
     subject: str | None = None
     due_date: str | None = None

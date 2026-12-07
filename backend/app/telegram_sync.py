@@ -31,7 +31,7 @@ from .prefilter import RawMessage, is_noise_message
 logger = logging.getLogger(__name__)
 
 BACKFILL_DAYS = 183  # ~6 months
-BACKFILL_CHUNK_LIMIT = 90
+BACKFILL_CHUNK_LIMIT = 60
 
 
 @asynccontextmanager
@@ -259,21 +259,28 @@ async def sync_stateless_groups(
     if not (gemini_api_key or "").strip():
         raise RuntimeError("Enter your Gemini API key first.")
 
-    # Map string IDs from browser store to clean 1..N integer aliases for Gemini supersede matching
-    prompt_open_items: list[dict[str, Any]] = []
-    alias_to_id: dict[int, str] = {}
-    for idx, item in enumerate(open_items[:30], start=1):
-        alias_to_id[idx] = str(item["id"])
-        prompt_open_items.append(
-            {
-                "id": idx,
-                "kind": item.get("kind", "info"),
-                "subject": item.get("subject") or "General",
-                "due_date": item.get("due_date"),
-                "due_time": item.get("due_time"),
-                "title": item.get("title", ""),
-            }
-        )
+    # Map string IDs from browser store to clean 1..N integer aliases per group for supersede matching
+    def _build_group_open_items(chat_id: str) -> tuple[list[dict[str, Any]], dict[int, str]]:
+        scoped = [
+            it
+            for it in open_items
+            if not it.get("group_id") or str(it.get("group_id")) == str(chat_id)
+        ]
+        prompt_list: list[dict[str, Any]] = []
+        aliases: dict[int, str] = {}
+        for idx, item in enumerate(scoped[:25], start=1):
+            aliases[idx] = str(item["id"])
+            prompt_list.append(
+                {
+                    "id": idx,
+                    "kind": item.get("kind", "info"),
+                    "subject": item.get("subject") or "General",
+                    "due_date": item.get("due_date"),
+                    "due_time": item.get("due_time"),
+                    "title": item.get("title", ""),
+                }
+            )
+        return prompt_list, aliases
 
     tz = (timezone_name or base_settings.timezone or "Asia/Kolkata").strip()
     extracted_items: list[dict[str, Any]] = []
@@ -282,6 +289,7 @@ async def sync_stateless_groups(
     total_signals = 0
     gemini_calls = 0
     needs_more_backfill = False
+    ran_backfill_chunk = False
     sender_cache: dict[int, tuple[str, str, str]] = {}
     cutoff_dt = datetime.now(UTC) - timedelta(days=BACKFILL_DAYS)
 
@@ -300,6 +308,13 @@ async def sync_stateless_groups(
             backfill_done = bool(grp.get("backfill_done", False))
             backfill_min_id = int(grp.get("backfill_min_id") or 0)
             overlap_tail = _parse_overlap_tail(grp.get("last_batch_tail"))
+
+            # Pace 6-month backfill strictly 1 group-chunk per request to avoid Vercel timeouts & 429 bursts
+            if not backfill_done:
+                if ran_backfill_chunk:
+                    needs_more_backfill = True
+                    continue
+                ran_backfill_chunk = True
 
             target = _resolve_target_entity(chat_id)
             entity = await client.get_entity(target)
@@ -342,8 +357,16 @@ async def sync_stateless_groups(
                 if sid_key is not None and int(sid_key) in sender_cache:
                     s_name, s_user, s_role = sender_cache[int(sid_key)]
                 else:
-                    sender = await msg.get_sender()
+                    sender = getattr(msg, "sender", None)
+                    if sender is None:
+                        try:
+                            sender = await msg.get_sender()
+                        except Exception:
+                            sender = None
                     s_name, s_user, s_role = _resolve_sender_info(sender, base_settings.vip_senders)
+                    fwd = getattr(msg, "fwd_from", None)
+                    if s_name == "Group Member" and fwd and getattr(fwd, "post_author", None):
+                        s_name = str(fwd.post_author)
                     if sid_key is not None:
                         sender_cache[int(sid_key)] = (s_name, s_user, s_role)
 
@@ -395,8 +418,14 @@ async def sync_stateless_groups(
                 timezone=tz,
             )
 
-            batch_size = max(5, group_settings.batch_max_messages)
+            # Use <=18 signals per Gemini call for sharper recall on dense college announcements
+            batch_size = min(18, max(5, group_settings.batch_max_messages))
             prev_overlap = list(overlap_tail) if backfill_done else []
+            # Never pass newer open_items into backward backfill chunks (prevents old msgs overwriting newer ones)
+            if backfill_done:
+                prompt_open_items, alias_to_id = _build_group_open_items(chat_id)
+            else:
+                prompt_open_items, alias_to_id = [], {}
 
             for i in range(0, len(signals), batch_size):
                 chunk = signals[i : i + batch_size]

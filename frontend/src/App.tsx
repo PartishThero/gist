@@ -320,6 +320,7 @@ export default function App() {
             .filter((u) => !u.dismissed_at && u.status !== 'done')
             .map((u) => ({
               id: u.id,
+              group_id: u.group_id || null,
               kind: u.kind,
               subject: u.subject,
               due_date: u.due_date,
@@ -362,7 +363,7 @@ export default function App() {
           if (!syncRes.needs_more_backfill) {
             break
           }
-          await new Promise((r) => window.setTimeout(r, 350))
+          await new Promise((r) => window.setTimeout(r, 1200))
         }
 
         if (!silent) {
