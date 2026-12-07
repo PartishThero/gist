@@ -77,13 +77,13 @@ export function MiniCalendarCard({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between px-0.5">
-        <span className="text-[13px] font-semibold text-[#1E293B]">{monthName}</span>
+        <span className="text-[13px] font-semibold text-[#0F2E22]">{monthName}</span>
         <div className="flex items-center gap-1">
           {selectedDate && (
             <button
               type="button"
               onClick={() => onSelectDate(null)}
-              className="mr-1 min-h-[28px] text-[12px] font-medium text-[#334155] hover:text-[#111827] px-2 py-0.5 rounded-md bg-[#E2E8F0] transition-colors cursor-pointer"
+              className="mr-1 min-h-[28px] text-[12px] font-medium text-[#1F4736] hover:text-[#062E22] px-2 py-0.5 rounded-md bg-[#DDF0E4] transition-colors cursor-pointer"
             >
               Clear
             </button>
@@ -92,7 +92,7 @@ export function MiniCalendarCard({
             type="button"
             aria-label="Previous month"
             onClick={() => setViewDate(new Date(year, month - 1, 1))}
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#475569] hover:text-[#111827] hover:bg-[#E2E8F0] active:scale-95 transition-[background-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-[#111827] cursor-pointer"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#466D5B] hover:text-[#062E22] hover:bg-[#DDF0E4] active:scale-95 transition-[background-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-[#064E3B] cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -100,7 +100,7 @@ export function MiniCalendarCard({
             type="button"
             aria-label="Next month"
             onClick={() => setViewDate(new Date(year, month + 1, 1))}
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#475569] hover:text-[#111827] hover:bg-[#E2E8F0] active:scale-95 transition-[background-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-[#111827] cursor-pointer"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#466D5B] hover:text-[#062E22] hover:bg-[#DDF0E4] active:scale-95 transition-[background-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-[#064E3B] cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -110,7 +110,7 @@ export function MiniCalendarCard({
       <div className="rounded-[20px] glass-card p-3">
         <div className="grid grid-cols-7 gap-y-1 text-center mb-1">
           {WEEKDAYS.map((w) => (
-            <div key={w} className="text-[12px] font-medium text-[#475569] py-1">
+            <div key={w} className="text-[12px] font-medium text-[#466D5B] py-1">
               {w}
             </div>
           ))}
@@ -124,20 +124,18 @@ export function MiniCalendarCard({
             const hasEvents = Boolean(meta && meta.count > 0)
 
             let cellClasses =
-              'relative h-8 w-full rounded-lg text-[12.5px] font-medium flex items-center justify-center transition-[background-color,color,border-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer active:scale-95 '
+              'relative h-9 sm:h-8 w-full rounded-lg text-[12.5px] font-medium flex items-center justify-center transition-[background-color,color,border-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064E3B]/45 focus-visible:ring-offset-2 cursor-pointer active:scale-95 '
 
             if (isSelected || (isToday && !selectedDate)) {
-              // Reference style: dark rounded-square for active/today day
-              cellClasses += 'bg-[#111827] text-white font-semibold shadow-xs'
+              cellClasses += 'bg-[#064E3B] text-white font-semibold shadow-xs'
             } else if (isToday && selectedDate) {
-              // Secondary highlighted day (Today while another date is selected)
-              cellClasses += 'bg-[#E2E8F0] text-[#111827] font-semibold hover:bg-[#CBD5E1]'
+              cellClasses += 'bg-[#DDF0E4] text-[#062E22] font-semibold hover:bg-[#C6E6D2]'
             } else if (!cell.currentMonth) {
-              cellClasses += 'text-[#94A3B8] hover:bg-[#F8FAFC]'
+              cellClasses += 'text-[#7DA390] hover:bg-[#F5FBF6]'
             } else if (hasEvents) {
-              cellClasses += 'bg-[#EEF2F6] text-[#111827] font-semibold hover:bg-[#E2E8F0]'
+              cellClasses += 'bg-[#EAF5EE] text-[#062E22] font-semibold hover:bg-[#DDF0E4]'
             } else {
-              cellClasses += 'text-[#334155] hover:bg-[#F1F5F9]'
+              cellClasses += 'text-[#1F4736] hover:bg-[#EDF7F0]'
             }
 
             const dotTooltip = hasEvents
@@ -161,7 +159,7 @@ export function MiniCalendarCard({
                   <span
                     title={dotTooltip}
                     className={`absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full ${
-                      meta.has_urgent ? 'bg-[#D97706]' : 'bg-[#475569]'
+                      meta.has_urgent ? 'bg-[#D97706]' : 'bg-[#059669]'
                     }`}
                   />
                 )}
@@ -173,17 +171,17 @@ export function MiniCalendarCard({
         <button
           type="button"
           onClick={() => onSelectDate(selectedDate === 'undated' ? null : 'undated')}
-          className={`mt-2.5 w-full min-h-[36px] rounded-xl border px-2.5 py-1.5 text-[12.5px] font-medium flex items-center justify-between transition-colors cursor-pointer ${
+          className={`mt-2.5 w-full min-h-[38px] sm:min-h-[36px] rounded-xl border px-2.5 py-1.5 text-[12.5px] font-medium flex items-center justify-between transition-colors cursor-pointer ${
             selectedDate === 'undated'
-              ? 'bg-[#DCE6F2] border-[#111827] text-[#111827]'
-              : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#334155] hover:bg-[#EEF2F6]'
+              ? 'bg-[#D1FAE5] border-[#064E3B] text-[#062E22]'
+              : 'bg-[#F5FBF6] border-[#CFE3D5] text-[#1F4736] hover:bg-[#EDF7F0]'
           }`}
         >
           <span className="inline-flex items-center gap-1.5">
-            <CalendarX className="w-3.5 h-3.5 text-[#475569]" />
+            <CalendarX className="w-3.5 h-3.5 text-[#466D5B]" />
             No date / FYI
           </span>
-          <span className="font-mono text-[12px] text-[#475569]">{undatedCount}</span>
+          <span className="font-mono text-[12px] text-[#466D5B]">{undatedCount}</span>
         </button>
       </div>
     </div>

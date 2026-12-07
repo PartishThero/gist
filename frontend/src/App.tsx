@@ -126,6 +126,7 @@ export default function App() {
   }>({ open: false, tab: 'telegram' })
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [mobileCalendarOpen, setMobileCalendarOpen] = useState(false)
 
   const [focusedIndex, setFocusedIndex] = useState(-1)
   const [draggingId, setDraggingId] = useState<string | null>(null)
@@ -633,23 +634,23 @@ export default function App() {
     statusInfo.monitored_groups_count === 0
 
   return (
-    <div className="min-h-screen min-[900px]:h-full w-full p-2.5 sm:p-4 lg:p-6">
-      <div className="mx-auto flex h-full max-w-[1440px] flex-col gap-4 rounded-[28px] glass-shell p-3 sm:p-4 lg:grid lg:grid-cols-[310px_minmax(0,1fr)] lg:gap-5">
+    <div className="min-h-screen w-full app-viewport">
+      <div className="mx-auto max-w-[1440px] rounded-[28px] glass-shell p-3 sm:p-4 app-shell-grid">
         {/* Left Sidebar */}
-        <aside className="flex flex-col gap-3.5 min-[900px]:min-h-0 min-[900px]:overflow-y-auto lg:pr-1">
+        <aside className="flex flex-col gap-3.5 app-sidebar-scroll">
           {/* Brand & Workspace Header */}
           <div className="rounded-[20px] glass-card px-4 py-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#111827] text-white">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#064E3B] text-white">
                     <Sparkles className="h-3.5 w-3.5" />
                   </span>
-                  <h1 className="truncate text-[16px] font-bold tracking-tight text-[#111827]">
+                  <h1 className="truncate text-[16px] font-bold tracking-tight text-[#062E22]">
                     Gist
                   </h1>
                 </div>
-                <p className="mt-1 truncate text-[11.5px] text-[#64748B]">
+                <p className="mt-1 truncate text-[11.5px] text-[#5A8170]">
                   {statusInfo.group_title || 'Telegram Planner'} · Local Browser
                 </p>
               </div>
@@ -659,7 +660,7 @@ export default function App() {
                   onClick={() => setConnectionsModal({ open: true, tab: 'telegram' })}
                   title="Connections & API Keys"
                   aria-label="Open connections"
-                  className="rounded-xl border border-[#DCE5EE] bg-white p-2 text-[#475569] transition hover:border-[#94A3B8] hover:text-[#111827] cursor-pointer"
+                  className="rounded-xl border border-[#CFE3D5] bg-white p-2 text-[#466D5B] transition hover:border-[#047857] hover:text-[#062E22] cursor-pointer"
                 >
                   <Link2 className="h-4 w-4" />
                 </button>
@@ -668,7 +669,7 @@ export default function App() {
                   onClick={() => setSettingsOpen(true)}
                   title="Settings"
                   aria-label="Open settings"
-                  className="rounded-xl border border-[#DCE5EE] bg-white p-2 text-[#475569] transition hover:border-[#94A3B8] hover:text-[#111827] cursor-pointer"
+                  className="rounded-xl border border-[#CFE3D5] bg-white p-2 text-[#466D5B] transition hover:border-[#047857] hover:text-[#062E22] cursor-pointer"
                 >
                   <Settings className="h-4 w-4" />
                 </button>
@@ -676,9 +677,9 @@ export default function App() {
             </div>
 
             {/* Sync Status & Action */}
-            <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#EEF2F6] pt-2.5">
-              <div className="min-w-0 text-[11px] text-[#64748B]">
-                <p className="truncate font-medium text-[#334155]">
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#D7EBDD] pt-2.5">
+              <div className="min-w-0 text-[11px] text-[#5A8170]">
+                <p className="truncate font-medium text-[#1F4736]">
                   {statusInfo.last_sync_status}
                 </p>
                 {statusInfo.last_error && (
@@ -687,74 +688,92 @@ export default function App() {
                   </p>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => void handleSyncNow()}
-                disabled={syncing}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#111827] px-3 py-1.5 text-[12px] font-semibold text-white transition hover:bg-[#1E293B] disabled:opacity-50 cursor-pointer"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                {syncing ? 'Syncing…' : 'Sync'}
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setMobileCalendarOpen((v) => !v)}
+                  className={`inline-flex sm:hidden items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[12px] font-medium transition cursor-pointer ${
+                    mobileCalendarOpen || filters.selectedDate
+                      ? 'border-[#047857] bg-[#D1FAE5] text-[#062E22]'
+                      : 'border-[#CFE3D5] bg-white text-[#1F4736]'
+                  }`}
+                >
+                  <CalendarDays className="h-3.5 w-3.5" />
+                  <span>{filters.selectedDate ? 'Date' : 'Cal'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSyncNow()}
+                  disabled={syncing}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#064E3B] px-3 py-1.5 text-[12px] font-semibold text-white transition hover:bg-[#065F46] disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                  {syncing ? 'Syncing…' : 'Sync'}
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* Clock / Today Card */}
-          {analogClockEnabled ? (
-            <AnalogClockCard
-              timezone={timezone}
-              overdueCount={counts.overdue}
-              dueTodayCount={counts.due_today}
-              urgentCount={counts.urgent}
-              onFilterOverdue={() => {
-                setFocusMode(true)
-                updateFilters({ selectedDate: null, urgentOnly: false })
-              }}
-              onFilterToday={() => {
-                setFocusMode(false)
-                updateFilters({ selectedDate: formatIsoInTz(new Date(), timezone) })
-              }}
-              onFilterUrgent={() => {
-                setFocusMode(false)
-                updateFilters({ urgentOnly: !filters.urgentOnly })
-              }}
-            />
-          ) : (
-            <TodaySummaryCard
-              timezone={timezone}
-              overdueCount={counts.overdue}
-              dueTodayCount={counts.due_today}
-              urgentCount={counts.urgent}
-              onFilterOverdue={() => {
-                setFocusMode(true)
-                updateFilters({ selectedDate: null, urgentOnly: false })
-              }}
-              onFilterToday={() => {
-                setFocusMode(false)
-                updateFilters({ selectedDate: formatIsoInTz(new Date(), timezone) })
-              }}
-              onFilterUrgent={() => {
-                setFocusMode(false)
-                updateFilters({ urgentOnly: !filters.urgentOnly })
-              }}
-            />
-          )}
+          <div className="flex flex-col gap-3.5 tablet-widgets-grid">
+            {/* Clock / Today Card */}
+            {analogClockEnabled ? (
+              <AnalogClockCard
+                timezone={timezone}
+                overdueCount={counts.overdue}
+                dueTodayCount={counts.due_today}
+                urgentCount={counts.urgent}
+                onFilterOverdue={() => {
+                  setFocusMode(true)
+                  updateFilters({ selectedDate: null, urgentOnly: false })
+                }}
+                onFilterToday={() => {
+                  setFocusMode(false)
+                  updateFilters({ selectedDate: formatIsoInTz(new Date(), timezone) })
+                }}
+                onFilterUrgent={() => {
+                  setFocusMode(false)
+                  updateFilters({ urgentOnly: !filters.urgentOnly })
+                }}
+              />
+            ) : (
+              <TodaySummaryCard
+                timezone={timezone}
+                overdueCount={counts.overdue}
+                dueTodayCount={counts.due_today}
+                urgentCount={counts.urgent}
+                onFilterOverdue={() => {
+                  setFocusMode(true)
+                  updateFilters({ selectedDate: null, urgentOnly: false })
+                }}
+                onFilterToday={() => {
+                  setFocusMode(false)
+                  updateFilters({ selectedDate: formatIsoInTz(new Date(), timezone) })
+                }}
+                onFilterUrgent={() => {
+                  setFocusMode(false)
+                  updateFilters({ urgentOnly: !filters.urgentOnly })
+                }}
+              />
+            )}
 
-          {/* Mini Calendar */}
-          <MiniCalendarCard
-            timezone={timezone}
-            selectedDate={filters.selectedDate}
-            dateMeta={counts.date_meta}
-            undatedCount={counts.undated}
-            onSelectDate={(iso) => updateFilters({ selectedDate: iso, scope: 'all' })}
-          />
+            {/* Mini Calendar (collapsible on phones, always visible on >=640px tablets & desktop) */}
+            <div className={mobileCalendarOpen ? 'block' : 'hidden sm:block'}>
+              <MiniCalendarCard
+                timezone={timezone}
+                selectedDate={filters.selectedDate}
+                dateMeta={counts.date_meta}
+                undatedCount={counts.undated}
+                onSelectDate={(iso) => updateFilters({ selectedDate: iso, scope: 'all' })}
+              />
+            </div>
+          </div>
         </aside>
 
         {/* Main Content */}
-        <main className="flex min-w-0 flex-1 flex-col rounded-[24px] glass-panel p-3.5 sm:p-5 min-[900px]:min-h-0">
+        <main className="flex min-w-0 flex-1 flex-col rounded-[24px] glass-panel p-3.5 sm:p-5 app-main-pane">
           {/* Top Navigation Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <nav className="flex flex-wrap items-center gap-1.5" aria-label="Sections">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5">
+            <nav className="mobile-tabs-scroll flex sm:flex-wrap items-center gap-1.5" aria-label="Sections">
               {SECTION_TABS.map((t) => {
                 const Icon = t.icon
                 const active = section === t.key
@@ -764,17 +783,17 @@ export default function App() {
                     key={t.key}
                     type="button"
                     onClick={() => setSection(t.key)}
-                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px] font-semibold transition cursor-pointer ${
+                    className={`shrink-0 inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px] font-semibold transition cursor-pointer ${
                       active
-                        ? 'bg-[#111827] text-white shadow-sm'
-                        : 'border border-[#DCE5EE] bg-white/85 text-[#334155] hover:bg-white'
+                        ? 'bg-[#064E3B] text-white shadow-sm'
+                        : 'border border-[#CFE3D5] bg-white/90 text-[#1F4736] hover:bg-[#EDF7F0]'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" />
                     <span>{t.label}</span>
                     <span
                       className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] ${
-                        active ? 'bg-white/20 text-white' : 'bg-[#F1F5F9] text-[#475569]'
+                        active ? 'bg-white/20 text-white' : 'bg-[#EDF7F0] text-[#466D5B]'
                       }`}
                     >
                       <CountUp value={countVal} />
@@ -784,12 +803,12 @@ export default function App() {
               })}
             </nav>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5">
               {counts.new_since_last_visit > 0 && (
                 <button
                   type="button"
                   onClick={handleMarkNewSeen}
-                  className="rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11.5px] font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                  className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-2.5 py-1.5 text-[11.5px] font-semibold text-[#047857] hover:bg-[#D1FAE5] cursor-pointer"
                 >
                   {counts.new_since_last_visit} new · Mark read
                 </button>
@@ -800,8 +819,8 @@ export default function App() {
                 onClick={() => setFocusMode((f) => !f)}
                 className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] font-semibold transition cursor-pointer ${
                   focusMode
-                    ? 'border-[#111827] bg-[#111827] text-white'
-                    : 'border-[#DCE5EE] bg-white/90 text-[#334155] hover:bg-white'
+                    ? 'border-[#064E3B] bg-[#064E3B] text-white'
+                    : 'border-[#CFE3D5] bg-white/90 text-[#1F4736] hover:bg-[#EDF7F0]'
                 }`}
               >
                 {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
@@ -811,19 +830,20 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setPaletteOpen(true)}
-                className="hidden sm:inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#DCE5EE] bg-white/90 px-2.5 py-1.5 text-[12px] font-medium text-[#475569] hover:bg-white hover:text-[#111827] cursor-pointer"
+                aria-label="Quick search palette"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#CFE3D5] bg-white/90 px-2.5 py-1.5 text-[12px] font-medium text-[#466D5B] hover:bg-[#EDF7F0] hover:text-[#062E22] cursor-pointer"
               >
                 <Search className="h-3.5 w-3.5" />
-                <kbd className="font-mono text-[10.5px]">⌘K</kbd>
+                <kbd className="hidden sm:inline font-mono text-[10.5px]">⌘K</kbd>
               </button>
             </div>
           </div>
 
           {/* Setup Guide Banner (non-blocking) */}
           {setupIncomplete && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DCE5EE] bg-white/85 px-4 py-3">
-              <div className="text-[12.5px] text-[#334155]">
-                <span className="font-semibold text-[#111827]">Quick setup:</span> connect your
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#CFE3D5] bg-white/85 px-3.5 sm:px-4 py-3">
+              <div className="text-[12.5px] text-[#1F4736]">
+                <span className="font-semibold text-[#062E22]">Quick setup:</span> connect your
                 Telegram account, Gemini key, and groups to pull updates automatically — all stored
                 right in your browser.
               </div>
@@ -831,10 +851,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setConnectionsModal({ open: true, tab: 'telegram' })}
-                  className={`rounded-lg px-2.5 py-1 text-[11.5px] font-semibold cursor-pointer ${
+                  className={`rounded-lg px-2.5 py-1.5 sm:py-1 text-[11.5px] font-semibold cursor-pointer ${
                     statusInfo.telegram_configured
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-[#111827] text-white'
+                      ? 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]'
+                      : 'bg-[#064E3B] text-white'
                   }`}
                 >
                   {statusInfo.telegram_configured ? '✓ Telegram' : '1. Telegram'}
@@ -842,10 +862,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setConnectionsModal({ open: true, tab: 'gemini' })}
-                  className={`rounded-lg px-2.5 py-1 text-[11.5px] font-semibold cursor-pointer ${
+                  className={`rounded-lg px-2.5 py-1.5 sm:py-1 text-[11.5px] font-semibold cursor-pointer ${
                     statusInfo.gemini_configured
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-white border border-[#CBD5E1] text-[#111827] hover:bg-[#F8FAFC]'
+                      ? 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]'
+                      : 'bg-white border border-[#A9CCB5] text-[#062E22] hover:bg-[#F5FBF6]'
                   }`}
                 >
                   {statusInfo.gemini_configured ? '✓ Gemini Key' : '2. Gemini Key'}
@@ -853,10 +873,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setConnectionsModal({ open: true, tab: 'groups' })}
-                  className={`rounded-lg px-2.5 py-1 text-[11.5px] font-semibold cursor-pointer ${
+                  className={`rounded-lg px-2.5 py-1.5 sm:py-1 text-[11.5px] font-semibold cursor-pointer ${
                     statusInfo.monitored_groups_count > 0
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-white border border-[#CBD5E1] text-[#111827] hover:bg-[#F8FAFC]'
+                      ? 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]'
+                      : 'bg-white border border-[#A9CCB5] text-[#062E22] hover:bg-[#F5FBF6]'
                   }`}
                 >
                   {statusInfo.monitored_groups_count > 0
@@ -888,38 +908,40 @@ export default function App() {
                 initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
-                className="fixed bottom-5 right-5 z-40"
+                className="fixed left-3 right-3 sm:left-auto sm:right-5 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40"
               >
-                <div className="flex items-center gap-3 rounded-xl bg-[#111827] px-4 py-2.5 text-[12.5px] font-medium text-white shadow-xl">
-                  <span>{toast.message}</span>
-                  {toast.undoUpdate && (
+                <div className="flex items-center justify-between sm:justify-start gap-3 rounded-xl bg-[#064E3B] px-4 py-2.5 text-[12.5px] font-medium text-white shadow-xl">
+                  <span className="truncate">{toast.message}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {toast.undoUpdate && (
+                      <button
+                        type="button"
+                        onClick={() => handleUndoDismiss(toast.undoUpdate!)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[12px] font-semibold text-[#062E22] hover:bg-[#D1FAE5] cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Undo
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => handleUndoDismiss(toast.undoUpdate!)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[12px] font-semibold text-[#111827] hover:bg-[#E2E8F0] cursor-pointer"
+                      aria-label="Close notification"
+                      onClick={() => setToast(null)}
+                      className="text-[#A7F3D0] hover:text-white px-1 cursor-pointer"
                     >
-                      <RotateCcw className="w-3 h-3" />
-                      Undo
+                      ×
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    aria-label="Close notification"
-                    onClick={() => setToast(null)}
-                    className="text-[#CBD5E1] hover:text-white px-1 cursor-pointer"
-                  >
-                    ×
-                  </button>
+                  </div>
                 </div>
               </motion.div>
             )}
           </AnimatePresence>
 
           {/* Time-based Groups */}
-          <div className="mt-4 space-y-5 flex-1 min-[900px]:min-h-0 min-[900px]:overflow-y-auto min-[900px]:pr-1.5 min-[900px]:pb-14">
+          <div className="mt-4 space-y-5 flex-1 app-feed-scroll">
             {grouped.length === 0 ? (
-              <div className="rounded-[20px] glass-card p-8 text-center space-y-2.5">
-                <p className="text-[15px] font-semibold text-[#111827]">
+              <div className="rounded-[20px] glass-card p-6 sm:p-8 text-center space-y-2.5">
+                <p className="text-[15px] font-semibold text-[#062E22]">
                   {hasAnyActiveFilter
                     ? 'No updates match these filters'
                     : focusMode
@@ -933,7 +955,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={clearAllFilters}
-                      className="min-h-[38px] rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#111827] hover:bg-[#F1F5F9] cursor-pointer"
+                      className="min-h-[38px] rounded-xl border border-[#A9CCB5] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#062E22] hover:bg-[#EDF7F0] cursor-pointer"
                     >
                       Clear filters
                     </button>
@@ -942,7 +964,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => updateFilters({ scope: 'all' })}
-                      className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#111827] hover:bg-[#F1F5F9] cursor-pointer"
+                      className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[#A9CCB5] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#062E22] hover:bg-[#EDF7F0] cursor-pointer"
                     >
                       <span>{counts.undated} undated items</span>
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -952,7 +974,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setFocusMode(false)}
-                      className="min-h-[38px] rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#111827] hover:bg-[#F1F5F9] cursor-pointer"
+                      className="min-h-[38px] rounded-xl border border-[#A9CCB5] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#062E22] hover:bg-[#EDF7F0] cursor-pointer"
                     >
                       Exit focus mode
                     </button>
@@ -984,8 +1006,8 @@ export default function App() {
                         type="button"
                         aria-expanded={isOpen}
                         onClick={() => toggleGroupOpen(group.key, isOpen)}
-                        className={`flex items-center gap-2 text-[13.5px] font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 rounded-lg px-1 py-0.5 ${
-                          group.isAmber ? 'text-[#B45309]' : 'text-[#1E293B]'
+                        className={`flex items-center gap-2 text-[13.5px] font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064E3B]/45 focus-visible:ring-offset-2 rounded-lg px-1 py-0.5 ${
+                          group.isAmber ? 'text-[#B45309]' : 'text-[#0F2E22]'
                         }`}
                       >
                         {group.key !== 'overdue' && (
@@ -1002,7 +1024,7 @@ export default function App() {
                           className={`rounded-md px-2 py-0.5 font-mono text-[12px] ${
                             group.isAmber
                               ? 'bg-[#FFFBEB] border border-[#F59E0B]/50 text-[#B45309]'
-                              : 'bg-white/90 border border-[#DCE5EE] text-[#334155]'
+                              : 'bg-white/90 border border-[#CFE3D5] text-[#1F4736]'
                           }`}
                         >
                           {group.items.length}
@@ -1013,7 +1035,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={handleDismissOldOverdue}
-                          className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white/90 px-2.5 py-1 text-[12px] font-medium text-[#475569] hover:text-[#991B1B] hover:border-[#FECACA] hover:bg-[#FEF2F2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 focus-visible:ring-offset-2 cursor-pointer"
+                          className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-[#A9CCB5] bg-white/90 px-2.5 py-1 text-[12px] font-medium text-[#466D5B] hover:text-[#991B1B] hover:border-[#FECACA] hover:bg-[#FEF2F2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064E3B]/45 focus-visible:ring-offset-2 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           Dismiss old overdue (14d+)
@@ -1024,7 +1046,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={handleClearPast}
-                          className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white/90 px-2.5 py-1 text-[12px] font-medium text-[#475569] hover:text-[#991B1B] hover:border-[#FECACA] hover:bg-[#FEF2F2] cursor-pointer"
+                          className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-[#A9CCB5] bg-white/90 px-2.5 py-1 text-[12px] font-medium text-[#466D5B] hover:text-[#991B1B] hover:border-[#FECACA] hover:bg-[#FEF2F2] cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           Clear past
@@ -1082,7 +1104,7 @@ export default function App() {
                             onClick={() =>
                               setExpandedCaps((c) => ({ ...c, [group.key]: true }))
                             }
-                            className="w-full min-h-[38px] rounded-xl border border-dashed border-[#CBD5E1] bg-white/70 text-[12.5px] font-medium text-[#334155] hover:bg-white hover:text-[#111827] cursor-pointer"
+                            className="w-full min-h-[38px] rounded-xl border border-dashed border-[#A9CCB5] bg-white/75 text-[12.5px] font-medium text-[#1F4736] hover:bg-white hover:text-[#062E22] cursor-pointer"
                           >
                             Show {remainingCount} more
                           </button>

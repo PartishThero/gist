@@ -100,7 +100,7 @@ export function AnalogClockCard({
                   y1={y1}
                   x2={x2}
                   y2={y2}
-                  stroke={isQuarter ? '#475569' : '#CBD5E1'}
+                  stroke={isQuarter ? '#2D5A47' : '#B7D4C0'}
                   strokeWidth={isQuarter ? '1.6' : '1.1'}
                   strokeLinecap="round"
                 />
@@ -112,7 +112,7 @@ export function AnalogClockCard({
               y1="50"
               x2="50"
               y2="27"
-              stroke="#111827"
+              stroke="#064E3B"
               strokeWidth="2.4"
               strokeLinecap="round"
               transform={`rotate(${hourDeg} 50 50)`}
@@ -122,7 +122,7 @@ export function AnalogClockCard({
               y1="50"
               x2="50"
               y2="18"
-              stroke="#111827"
+              stroke="#064E3B"
               strokeWidth="1.8"
               strokeLinecap="round"
               transform={`rotate(${minDeg} 50 50)`}
@@ -132,51 +132,51 @@ export function AnalogClockCard({
               y1="56"
               x2="50"
               y2="15"
-              stroke="#94A3B8"
+              stroke="#10B981"
               strokeWidth="1"
               strokeLinecap="round"
               transform={`rotate(${secDeg} 50 50)`}
             />
-            <circle cx="50" cy="50" r="3" fill="#111827" />
+            <circle cx="50" cy="50" r="3" fill="#064E3B" />
           </svg>
         </div>
 
         <div className="min-w-0 flex-1">
-          <div className="text-[22px] font-semibold tracking-tight text-[#111827] leading-tight">
+          <div className="text-[22px] font-semibold tracking-tight text-[#062E22] leading-tight">
             {timeLabel}
           </div>
-          <div className="text-[13px] text-[#475569] mt-0.5">
+          <div className="text-[13px] text-[#466D5B] mt-0.5">
             {parts.weekday}, {dayOrdinal} {parts.month}
           </div>
         </div>
       </div>
 
       {/* Clickable stats bar underneath (no separate urgent pill) */}
-      <div className="pt-2 border-t border-[#E6EDF4] flex flex-wrap items-center gap-1.5 text-[12px]">
+      <div className="pt-2 border-t border-[#D7EBDD] flex flex-wrap items-center gap-1.5 text-[12px]">
         <button
           type="button"
           onClick={onFilterOverdue}
-          className={`rounded-md px-1.5 py-1 font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45 ${
+          className={`rounded-md px-1.5 py-1 font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064E3B]/45 ${
             overdueCount > 0
               ? 'text-[#B45309] bg-[#FFFBEB] hover:bg-[#FEF3C7]'
-              : 'text-[#475569] hover:bg-[#EEF2F6]'
+              : 'text-[#466D5B] hover:bg-[#EDF7F0]'
           }`}
         >
           {overdueCount} overdue
         </button>
-        <span className="text-[#94A3B8]" aria-hidden="true">·</span>
+        <span className="text-[#7DA390]" aria-hidden="true">·</span>
         <button
           type="button"
           onClick={onFilterToday}
-          className="rounded-md px-1.5 py-1 font-medium text-[#334155] hover:bg-[#EEF2F6] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45"
+          className="rounded-md px-1.5 py-1 font-medium text-[#1F4736] hover:bg-[#EDF7F0] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064E3B]/45"
         >
           {dueTodayCount} due today
         </button>
-        <span className="text-[#94A3B8]" aria-hidden="true">·</span>
+        <span className="text-[#7DA390]" aria-hidden="true">·</span>
         <button
           type="button"
           onClick={onFilterUrgent}
-          className="rounded-md px-1.5 py-1 font-medium text-[#334155] hover:bg-[#EEF2F6] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827]/45"
+          className="rounded-md px-1.5 py-1 font-medium text-[#1F4736] hover:bg-[#EDF7F0] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064E3B]/45"
         >
           {urgentCount} urgent
         </button>

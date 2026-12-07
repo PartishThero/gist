@@ -19,15 +19,84 @@ body {
   overflow-x: hidden;
   font-family: var(--font-sans);
   background:
-    radial-gradient(1100px 700px at 8% 4%, #f4f8fc 0%, rgba(244, 248, 252, 0) 60%),
-    linear-gradient(145deg, #e7eff7 0%, #dce6f0 55%, #d3dfec 100%);
+    radial-gradient(1100px 700px at 8% 4%, #f4fbf6 0%, rgba(244, 251, 246, 0) 60%),
+    linear-gradient(145deg, #e5f3ea 0%, #d6ebdd 55%, #c5e1ce 100%);
   background-attachment: fixed;
-  color: #111827;
+  color: #062e22;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: rgba(6, 78, 59, 0.12);
 }
 
-@media (min-width: 900px) {
+.app-viewport {
+  padding:
+    max(10px, env(safe-area-inset-top))
+    max(10px, env(safe-area-inset-right))
+    max(14px, env(safe-area-inset-bottom))
+    max(10px, env(safe-area-inset-left));
+}
+
+.app-shell-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Soft green-tinted glass surface panels */
+.glass-shell {
+  background: rgba(242, 250, 245, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 1px 2px rgba(6, 78, 59, 0.05),
+    0 16px 40px rgba(6, 78, 59, 0.08);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.glass-panel {
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(219, 238, 225, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 1px 2px rgba(6, 78, 59, 0.04),
+    0 12px 32px rgba(6, 78, 59, 0.06);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.glass-card {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(203, 228, 211, 0.92);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 1px 2px rgba(6, 78, 59, 0.04),
+    0 10px 24px rgba(6, 78, 59, 0.05);
+}
+
+/* Fine diagonal hatch strictly for pinned, selected, or dragged rows (never for urgency) */
+.hatch-surface {
+  background-color: rgba(240, 250, 244, 0.95);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(6, 95, 70, 0.045) 0px,
+    rgba(6, 95, 70, 0.045) 1px,
+    transparent 1px,
+    transparent 6px
+  );
+}
+
+/* Tablets & large phones (640px - 899px): pair Today/Clock & Calendar side-by-side */
+@media (min-width: 640px) and (max-width: 899px) {
+  .tablet-widgets-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    align-items: start;
+  }
+}
+
+/* Desktop & tall tablet landscape (>= 900px wide & >= 580px tall): lock viewport with independent pane scroll */
+@media (min-width: 900px) and (min-height: 580px) {
   html,
   body,
   #root {
@@ -35,68 +104,133 @@ body {
     overflow: hidden;
     overscroll-behavior: none;
   }
+
+  .app-viewport {
+    height: 100%;
+    padding: 16px;
+  }
+
+  .app-shell-grid {
+    display: grid;
+    grid-template-columns: 290px minmax(0, 1fr);
+    gap: 18px;
+    height: 100%;
+  }
+
+  .app-sidebar-scroll,
+  .app-main-pane {
+    min-height: 0;
+  }
+
+  .app-sidebar-scroll {
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+
+  .app-feed-scroll {
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 6px;
+    padding-bottom: 56px;
+  }
 }
 
-/* Soft glass surface panels matching reference */
-.glass-shell {
-  background: rgba(243, 247, 251, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  box-shadow:
-    0 1px 2px rgba(17, 24, 39, 0.04),
-    0 16px 40px rgba(17, 24, 39, 0.07);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+@media (min-width: 1180px) and (min-height: 580px) {
+  .app-viewport {
+    padding: 24px;
+  }
+
+  .app-shell-grid {
+    grid-template-columns: 312px minmax(0, 1fr);
+    gap: 20px;
+  }
 }
 
-.glass-panel {
-  background: rgba(255, 255, 255, 0.74);
-  border: 1px solid rgba(255, 255, 255, 0.78);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 1px 2px rgba(17, 24, 39, 0.04),
-    0 12px 32px rgba(17, 24, 39, 0.05);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+/* Mobile & small screens (< 900px or landscape phones): natural scrolling & zero iOS fixed-bg jitter */
+@media (max-width: 899px), (max-height: 579px) {
+  html,
+  body {
+    background-attachment: scroll;
+    height: auto;
+    overflow-y: auto;
+  }
 }
 
-.glass-card {
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid rgba(220, 229, 238, 0.9);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 1px 2px rgba(17, 24, 39, 0.04),
-    0 10px 24px rgba(17, 24, 39, 0.045);
+/* Phones (<= 639px): compact shell radii, swipeable section bar, safe-area padding & no iOS zoom */
+@media (max-width: 639px) {
+  .app-viewport {
+    padding:
+      max(8px, env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-right))
+      max(18px, env(safe-area-inset-bottom))
+      max(8px, env(safe-area-inset-left));
+  }
+
+  .glass-shell {
+    border-radius: 20px;
+    padding: 10px;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+
+  .glass-panel {
+    border-radius: 16px;
+    padding: 12px;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+
+  .glass-card {
+    border-radius: 16px;
+  }
+
+  .mobile-tabs-scroll {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    max-width: 100%;
+    padding-bottom: 2px;
+  }
+
+  .mobile-tabs-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Touch devices: comfortable 44px minimum tap height for controls */
+@media (hover: none) and (pointer: coarse) {
+  button,
+  select,
+  [role="button"] {
+    min-height: 40px;
+  }
 }
 
 @media (prefers-reduced-transparency: reduce) {
   .glass-shell {
-    background: #f3f7fb;
-    border-color: #d8e2ec;
+    background: #f1f8f3;
+    border-color: #cde2d3;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
   .glass-panel {
-    background: #f8fafc;
-    border-color: #dce5ee;
+    background: #f7fbf8;
+    border-color: #d4e6da;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
   .glass-card {
     background: #ffffff;
-    border-color: #dce5ee;
+    border-color: #d4e6da;
   }
-}
-
-/* Fine diagonal hatch strictly for pinned, selected, or dragged rows (never for urgency) */
-.hatch-surface {
-  background-color: rgba(248, 250, 252, 0.94);
-  background-image: repeating-linear-gradient(
-    -45deg,
-    rgba(17, 24, 39, 0.032) 0px,
-    rgba(17, 24, 39, 0.032) 1px,
-    transparent 1px,
-    transparent 6px
-  );
 }
 
 ::-webkit-scrollbar {
@@ -107,9 +241,9 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #a7d3b7;
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #6ee7b7;
 }
