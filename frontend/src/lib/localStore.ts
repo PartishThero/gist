@@ -11,7 +11,7 @@ import type {
   UpdateStatus,
 } from '../types'
 
-export const WORKSPACE_STORAGE_KEY = 'gist_workspace_v1'
+const WORKSPACE_STORAGE_KEY = 'gist_workspace_v1'
 
 export interface TelegramConfig {
   apiId: number | null
@@ -144,7 +144,7 @@ function daysBetweenIsoDates(aIso: string, bIso: string): number {
   return Math.round((aMs - bMs) / 86400000)
 }
 
-export function computeLifecycle(
+function computeLifecycle(
   item: Pick<PulseUpdate, 'kind' | 'status' | 'due_date' | 'due_time' | 'msg_timestamp' | 'acknowledged_at'>,
   timezone = 'Asia/Kolkata',
   now = new Date(),
@@ -180,7 +180,7 @@ export function computeLifecycle(
   return 'undated'
 }
 
-export function computeUrgency(
+function computeUrgency(
   item: Pick<PulseUpdate, 'kind' | 'urgency' | 'due_date' | 'due_time'>,
   lifecycle: LifecycleBucket,
   timezone = 'Asia/Kolkata',

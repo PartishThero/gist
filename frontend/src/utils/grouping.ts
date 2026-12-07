@@ -6,7 +6,7 @@ export interface LifecycleGroupMeta {
   isAmber?: boolean
 }
 
-export const LIFECYCLE_GROUPS: LifecycleGroupMeta[] = [
+const LIFECYCLE_GROUPS: LifecycleGroupMeta[] = [
   { key: 'overdue', label: 'Overdue', isAmber: true },
   { key: 'today', label: 'Today' },
   { key: 'tomorrow', label: 'Tomorrow' },
@@ -16,7 +16,7 @@ export const LIFECYCLE_GROUPS: LifecycleGroupMeta[] = [
   { key: 'past', label: 'Done & Past' },
 ]
 
-export const FOCUSED_BUCKETS = new Set<LifecycleBucket>([
+const FOCUSED_BUCKETS = new Set<LifecycleBucket>([
   'overdue',
   'today',
   'tomorrow',
@@ -69,7 +69,7 @@ export function groupUpdatesByLifecycle(
   return result
 }
 
-export function formatDueTime12h(dueTime: string | null): string {
+function formatDueTime12h(dueTime: string | null): string {
   if (!dueTime) return ''
   const parts = dueTime.split(':')
   if (parts.length !== 2) return dueTime
