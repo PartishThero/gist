@@ -634,8 +634,8 @@ export default function App() {
     statusInfo.monitored_groups_count === 0
 
   return (
-    <div className="min-h-screen w-full app-viewport">
-      <div className="mx-auto max-w-[1440px] rounded-[28px] glass-shell p-3 sm:p-4 app-shell-grid">
+    <div className="min-h-dvh w-full app-viewport">
+      <div className="w-full min-h-dvh glass-shell app-shell-grid">
         {/* Left Sidebar */}
         <aside className="flex flex-col gap-3.5 app-sidebar-scroll">
           {/* Brand & Workspace Header */}

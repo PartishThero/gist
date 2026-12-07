@@ -80,26 +80,26 @@ body {
 }
 
 .app-viewport {
-  padding:
-    max(10px, env(safe-area-inset-top))
-    max(10px, env(safe-area-inset-right))
-    max(14px, env(safe-area-inset-bottom))
-    max(10px, env(safe-area-inset-left));
+  padding: 0;
+  width: 100%;
 }
 
 .app-shell-grid {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  padding:
+    max(12px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
 }
 
 /* Soft themed glass surface panels */
 .glass-shell {
   background: var(--theme-shell-bg);
-  border: 1px solid var(--theme-shell-border);
-  box-shadow:
-    0 1px 2px var(--theme-shadow-soft),
-    0 16px 40px var(--theme-shadow-color);
+  border: 0;
+  border-radius: 0;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
@@ -146,7 +146,7 @@ body {
   }
 }
 
-/* Desktop & tall tablet landscape (>= 900px wide & >= 580px tall): lock viewport with independent pane scroll */
+/* Desktop & tall tablet landscape (>= 900px wide & >= 580px tall): edge-to-edge full height with independent pane scroll */
 @media (min-width: 900px) and (min-height: 580px) {
   html,
   body,
@@ -158,14 +158,15 @@ body {
 
   .app-viewport {
     height: 100%;
-    padding: 16px;
+    padding: 0;
   }
 
   .app-shell-grid {
     display: grid;
-    grid-template-columns: 290px minmax(0, 1fr);
-    gap: 18px;
+    grid-template-columns: 296px minmax(0, 1fr);
+    gap: 16px;
     height: 100%;
+    padding: 16px;
   }
 
   .app-sidebar-scroll,
@@ -187,13 +188,10 @@ body {
 }
 
 @media (min-width: 1180px) and (min-height: 580px) {
-  .app-viewport {
-    padding: 24px;
-  }
-
   .app-shell-grid {
-    grid-template-columns: 312px minmax(0, 1fr);
+    grid-template-columns: 318px minmax(0, 1fr);
     gap: 20px;
+    padding: 20px;
   }
 }
 
@@ -207,9 +205,10 @@ body {
   }
 }
 
-/* Phones (<= 639px): compact shell radii, swipeable section bar, safe-area padding & no iOS zoom */
+/* Phones (<= 639px): compact inner padding, swipeable section bar, safe-area padding & no iOS zoom */
 @media (max-width: 639px) {
-  .app-viewport {
+  .app-shell-grid {
+    gap: 12px;
     padding:
       max(8px, env(safe-area-inset-top))
       max(8px, env(safe-area-inset-right))
@@ -218,8 +217,6 @@ body {
   }
 
   .glass-shell {
-    border-radius: 20px;
-    padding: 10px;
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
   }
