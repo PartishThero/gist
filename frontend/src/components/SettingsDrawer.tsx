@@ -1,4 +1,13 @@
-import { ChevronDown, Download, Keyboard, Trash2, X } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Key,
+  MessageSquare,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
 import type { LocalWorkspace } from '../lib/localStore'
@@ -30,6 +39,67 @@ const TIMEZONE_OPTIONS = [
   'Asia/Tokyo',
   'Australia/Sydney',
 ]
+
+const SHORTCUTS: { label: string; keys: string[] }[] = [
+  { label: 'Search', keys: ['/'] },
+  { label: 'Sync', keys: ['S'] },
+  { label: 'Move through items', keys: ['J', 'K'] },
+  { label: 'Edit selected item', keys: ['E'] },
+]
+
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return (
+    <h3 className="px-1 text-[13px] font-semibold text-[var(--theme-ink-body)]">{children}</h3>
+  )
+}
+
+function Kbd({ children }: { children: React.ReactNode }) {
+  return (
+    <kbd className="inline-flex min-w-[24px] items-center justify-center rounded-md border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-1.5 py-0.5 font-mono text-[11.5px] font-medium text-[var(--theme-ink)] shadow-xs">
+      {children}
+    </kbd>
+  )
+}
+
+function ConnectionRow({
+  icon,
+  label,
+  value,
+  ok,
+  onClick,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: string
+  ok: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="group flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-[var(--theme-surface-tint)] cursor-pointer"
+    >
+      <span
+        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+          ok
+            ? 'bg-[var(--theme-accent)] text-[var(--theme-accent-ink)]'
+            : 'border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-subtle)]'
+        }`}
+      >
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13px] font-medium text-[var(--theme-ink)]">{label}</span>
+        <span className="block truncate text-[12px] text-[var(--theme-ink-subtle)]">{value}</span>
+      </span>
+      <ChevronRight
+        className="h-4 w-4 shrink-0 text-[var(--theme-ink-subtle)] transition-transform group-hover:translate-x-0.5"
+        aria-hidden="true"
+      />
+    </button>
+  )
+}
 
 export function SettingsDrawer({
   open,
@@ -80,6 +150,15 @@ export function SettingsDrawer({
     new Set([workspace.timezone || 'Asia/Kolkata', browserTz, ...TIMEZONE_OPTIONS].filter(Boolean))
   )
 
+  const telegramOk = Boolean(workspace.telegram.sessionString)
+  const geminiOk = Boolean(workspace.geminiApiKey)
+  const groupCount = workspace.groups.filter((g) => g.enabled).length
+
+  function jump(tab: 'telegram' | 'gemini' | 'groups') {
+    onClose()
+    onOpenConnections(tab)
+  }
+
   function handleExportWorkspace() {
     const exportPayload = {
       exported_at: new Date().toISOString(),
@@ -106,7 +185,6 @@ export function SettingsDrawer({
           aria-modal="true"
           aria-label="Settings"
         >
-          {/* Blurred backdrop overlay */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -117,178 +195,159 @@ export function SettingsDrawer({
             aria-hidden="true"
           />
 
-          {/* Sliding drawer surface */}
           <motion.div
             initial={reduced ? { opacity: 0 } : { x: '100%' }}
             animate={reduced ? { opacity: 1 } : { x: 0 }}
             exit={reduced ? { opacity: 0 } : { x: '100%' }}
-            transition={{
-              duration: reduced ? 0.01 : 0.28,
-              ease: EASE_DRAWER,
-            }}
-            className="relative z-10 flex h-full w-full sm:max-w-[400px] sm:rounded-l-[24px] overflow-hidden flex-col drawer-surface"
+            transition={{ duration: reduced ? 0.01 : 0.28, ease: EASE_DRAWER }}
+            className="relative z-10 flex h-full w-full flex-col overflow-hidden drawer-surface sm:max-w-[400px] sm:rounded-l-[24px]"
           >
-            <div className="flex items-center justify-between border-b border-[var(--theme-border-subtle)] px-5 sm:px-6 py-4">
-              <div>
-                <h2 className="text-[16px] font-semibold text-[var(--theme-ink)]">Settings</h2>
-                <p className="text-[12px] text-[var(--theme-ink-subtle)]">
-                  Browser-only workspace preferences
-                </p>
-              </div>
+            <div className="flex items-center justify-between px-5 pb-3 pt-5 sm:px-6">
+              <h2 className="text-lg font-semibold tracking-tight text-[var(--theme-ink)]">Settings</h2>
               <button
                 ref={closeBtnRef}
                 type="button"
                 onClick={onClose}
                 aria-label="Close settings"
-                className="rounded-xl p-1.5 ui-btn-ghost"
+                className="-mr-1.5 rounded-xl p-2 ui-btn-ghost"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="flex-1 space-y-6 overflow-y-auto px-5 sm:px-6 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-              {/* Connections quick jump */}
-              <section className="space-y-2.5">
-                <h3 className="text-[11.5px] font-semibold tracking-wider text-[var(--theme-ink-subtle)] uppercase">
-                  Sources &amp; API Keys
-                </h3>
-                <div className="rounded-2xl bg-[var(--theme-surface-soft)] p-4 text-[12.5px] text-[var(--theme-ink-body)] space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span>Telegram</span>
-                    <strong className="font-semibold text-[var(--theme-ink)]">
-                      {workspace.telegram.sessionString
-                        ? workspace.telegram.displayName || 'Connected'
-                        : 'Not connected'}
-                    </strong>
+            <div className="flex-1 space-y-6 overflow-y-auto px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-6">
+              {/* Connections */}
+              <section className="space-y-2">
+                <SectionTitle>Connections</SectionTitle>
+                <div className="divide-y divide-[var(--theme-border-subtle)] overflow-hidden rounded-2xl border border-[var(--theme-border-subtle)] bg-[var(--theme-surface-soft)]">
+                  <ConnectionRow
+                    icon={<MessageSquare className="h-4 w-4" />}
+                    label="Telegram"
+                    ok={telegramOk}
+                    value={telegramOk ? workspace.telegram.displayName || 'Connected' : 'Not connected'}
+                    onClick={() => jump('telegram')}
+                  />
+                  <ConnectionRow
+                    icon={<Key className="h-4 w-4" />}
+                    label="Gemini key"
+                    ok={geminiOk}
+                    value={geminiOk ? 'Saved' : 'Not set'}
+                    onClick={() => jump('gemini')}
+                  />
+                  <ConnectionRow
+                    icon={<Users className="h-4 w-4" />}
+                    label="Groups"
+                    ok={groupCount > 0}
+                    value={groupCount > 0 ? `${groupCount} monitored` : 'None selected'}
+                    onClick={() => jump('groups')}
+                  />
+                </div>
+              </section>
+
+              {/* Display */}
+              <section className="space-y-2">
+                <SectionTitle>Display</SectionTitle>
+                <div className="space-y-3 rounded-2xl border border-[var(--theme-border-subtle)] bg-[var(--theme-surface-soft)] p-3.5">
+                  <div>
+                    <label
+                      htmlFor="settings-timezone-select"
+                      className="mb-1.5 block text-[12.5px] font-medium text-[var(--theme-ink-body)]"
+                    >
+                      Timezone
+                    </label>
+                    <div className="relative">
+                      <select
+                        id="settings-timezone-select"
+                        value={workspace.timezone}
+                        onChange={(e) => onChangeTimezone(e.target.value)}
+                        className="ui-control ui-btn-tonal w-full appearance-none pl-3 pr-8 text-[12.5px] text-[var(--theme-ink)]"
+                      >
+                        {tzChoices.map((tz) => (
+                          <option key={tz} value={tz}>
+                            {tz}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--theme-ink-muted)]"
+                        aria-hidden="true"
+                      />
+                    </div>
                   </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span>Gemini Key</span>
-                    <strong className="font-semibold text-[var(--theme-ink)]">
-                      {workspace.geminiApiKey ? 'Configured in browser' : 'Not set'}
-                    </strong>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span>Monitored groups</span>
-                    <strong className="font-mono font-semibold text-[var(--theme-ink)] tabular-nums">
-                      {workspace.groups.filter((g) => g.enabled).length}
-                    </strong>
-                  </div>
-                  <div className="pt-2">
+
+                  <div className="flex items-center justify-between gap-3 border-t border-[var(--theme-border-subtle)] pt-3">
+                    <span className="text-[13px] font-medium text-[var(--theme-ink)]">Analog clock</span>
                     <button
                       type="button"
-                      onClick={() => {
-                        onClose()
-                        onOpenConnections('telegram')
-                      }}
-                      className="w-full min-h-[38px] rounded-xl px-3.5 py-1.5 text-[12.5px] ui-btn-primary"
+                      role="switch"
+                      aria-checked={analogClockEnabled}
+                      aria-label="Analog clock"
+                      onClick={onToggleAnalogClock}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 cursor-pointer ${
+                        analogClockEnabled
+                          ? 'bg-[var(--theme-accent)]'
+                          : 'bg-[var(--theme-chip-active-bg)]'
+                      }`}
                     >
-                      Manage Connections
+                      <span
+                        className={`inline-block h-5 w-5 rounded-full bg-[var(--theme-surface-elevated)] shadow-xs transition-transform duration-200 ${
+                          analogClockEnabled ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
                     </button>
                   </div>
                 </div>
               </section>
 
-              {/* Preferences */}
-              <section className="space-y-3 border-t border-[var(--theme-border-subtle)] pt-5">
-                <h3 className="text-[11.5px] font-semibold tracking-wider text-[var(--theme-ink-subtle)] uppercase">
-                  Display &amp; Timezone
-                </h3>
-
-                <div>
-                  <label
-                    htmlFor="settings-timezone-select"
-                    className="mb-1.5 block text-[12.5px] font-medium text-[var(--theme-ink-body)]"
-                  >
-                    Planner Timezone
-                  </label>
-                  <div className="relative">
-                    <select
-                      id="settings-timezone-select"
-                      value={workspace.timezone}
-                      onChange={(e) => onChangeTimezone(e.target.value)}
-                      className="ui-control ui-btn-tonal w-full appearance-none pl-3 pr-8 text-[12.5px] text-[var(--theme-ink)]"
+              {/* Shortcuts */}
+              <section className="space-y-2">
+                <SectionTitle>Shortcuts</SectionTitle>
+                <ul className="divide-y divide-[var(--theme-border-subtle)] overflow-hidden rounded-2xl border border-[var(--theme-border-subtle)] bg-[var(--theme-surface-soft)]">
+                  {SHORTCUTS.map((s) => (
+                    <li
+                      key={s.label}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-[12.5px] text-[var(--theme-ink-body)]"
                     >
-                      {tzChoices.map((tz) => (
-                        <option key={tz} value={tz}>
-                          {tz}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      className="w-3.5 h-3.5 text-[var(--theme-ink-muted)] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
-                      aria-hidden="true"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between rounded-2xl bg-[var(--theme-surface-soft)] px-4 py-3">
-                  <div>
-                    <p className="text-[13px] font-medium text-[var(--theme-ink)]">Analog Clock Widget</p>
-                    <p className="text-[12px] text-[var(--theme-ink-subtle)]">Show live clock in sidebar</p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={analogClockEnabled}
-                    aria-label="Toggle analog clock widget"
-                    onClick={onToggleAnalogClock}
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 cursor-pointer ${
-                      analogClockEnabled
-                        ? 'bg-[var(--theme-accent)]'
-                        : 'bg-[var(--theme-chip-active-bg)]'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-5 w-5 rounded-full bg-[var(--theme-surface-elevated)] shadow-xs transition-transform duration-200 ${
-                        analogClockEnabled ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
+                      <span>{s.label}</span>
+                      <span className="flex items-center gap-1">
+                        {s.keys.map((k) => (
+                          <Kbd key={k}>{k}</Kbd>
+                        ))}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               </section>
 
-              {/* Keyboard shortcuts */}
-              <section className="space-y-2.5 border-t border-[var(--theme-border-subtle)] pt-5">
-                <h3 className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold tracking-wider text-[var(--theme-ink-subtle)] uppercase">
-                  <Keyboard className="h-3.5 w-3.5" />
-                  Shortcuts
-                </h3>
-                <div className="grid grid-cols-2 gap-y-2 gap-x-3 rounded-2xl bg-[var(--theme-surface-soft)] p-3.5 text-[12.5px] text-[var(--theme-ink-body)]">
-                  <span>Search items</span>
-                  <span className="text-right font-mono font-medium text-[var(--theme-ink)]">/</span>
-                  <span>Sync Telegram</span>
-                  <span className="text-right font-mono font-medium text-[var(--theme-ink)]">S</span>
-                </div>
-              </section>
-
-              {/* Local Backup & Reset */}
-              <section className="space-y-2.5 border-t border-[var(--theme-border-subtle)] pt-5">
-                <h3 className="text-[11.5px] font-semibold tracking-wider text-[var(--theme-ink-subtle)] uppercase">
-                  Local Data
-                </h3>
-                <div className="flex flex-wrap gap-2">
+              {/* Data */}
+              <section className="space-y-2">
+                <SectionTitle>Your data</SectionTitle>
+                <div className="space-y-2">
                   <button
                     type="button"
                     onClick={handleExportWorkspace}
-                    className="ui-control ui-btn-tonal inline-flex items-center gap-1.5 px-3.5"
+                    className="ui-control ui-btn-tonal flex w-full items-center justify-center gap-2 px-3.5"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Export JSON Backup
+                    Export backup
                   </button>
 
                   {!confirmClear ? (
                     <button
                       type="button"
                       onClick={() => setConfirmClear(true)}
-                      className="ui-control inline-flex items-center gap-1.5 bg-[var(--theme-surface-soft)] px-3.5 text-[var(--theme-danger-ink)] hover:bg-[var(--theme-danger-bg)]"
+                      className="ui-control flex w-full items-center justify-center gap-2 bg-[var(--theme-surface-soft)] px-3.5 text-[var(--theme-danger-ink)] hover:bg-[var(--theme-danger-bg)]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      Clear Local Data
+                      Clear local data
                     </button>
                   ) : (
-                    <div className="flex w-full items-center justify-between gap-2 rounded-xl bg-[var(--theme-danger-bg)] px-3.5 py-2.5">
+                    <div
+                      role="alert"
+                      className="flex items-center justify-between gap-2 rounded-xl bg-[var(--theme-danger-bg)] px-3.5 py-2.5"
+                    >
                       <span className="text-[12.5px] font-medium text-[var(--theme-danger-ink)]">
-                        Erase browser data?
+                        Erase everything?
                       </span>
                       <div className="flex items-center gap-1.5">
                         <button
@@ -298,14 +357,14 @@ export function SettingsDrawer({
                             setConfirmClear(false)
                             onClose()
                           }}
-                          className="min-h-[32px] rounded-lg bg-[var(--theme-danger-solid)] px-2.5 py-1 text-[12px] font-semibold text-[var(--theme-accent-ink)] hover:bg-[var(--theme-danger-solid-hover)] active:scale-[0.98] transition cursor-pointer"
+                          className="min-h-[32px] rounded-lg bg-[var(--theme-danger-solid)] px-3 py-1 text-[12px] font-semibold text-[var(--theme-accent-ink)] transition hover:bg-[var(--theme-danger-solid-hover)] active:scale-[0.98] cursor-pointer"
                         >
-                          Confirm
+                          Erase
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmClear(false)}
-                          className="min-h-[32px] rounded-lg px-2.5 py-1 text-[12px] font-medium bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)] transition cursor-pointer"
+                          className="min-h-[32px] rounded-lg bg-[var(--theme-surface-elevated)] px-3 py-1 text-[12px] font-medium text-[var(--theme-ink-body)] transition hover:bg-[var(--theme-surface-tint)] cursor-pointer"
                         >
                           Cancel
                         </button>

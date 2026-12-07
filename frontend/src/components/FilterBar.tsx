@@ -1,4 +1,4 @@
-import { ChevronDown, Paperclip, Search, SlidersHorizontal, X } from 'lucide-react'
+import { Check, ChevronDown, Paperclip, Search, SlidersHorizontal, X, Zap } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { MonitoredGroup, UpdateKind } from '../types'
 
@@ -25,10 +25,15 @@ interface FilterBarProps {
 }
 
 const KIND_CHIPS: { key: UpdateKind | 'all'; label: string }[] = [
-  { key: 'all', label: 'All types' },
+  { key: 'all', label: 'All' },
   { key: 'deadline', label: 'Deadlines' },
   { key: 'event', label: 'Events' },
   { key: 'info', label: 'FYI' },
+]
+
+const SCOPE_OPTIONS: { key: FilterState['scope']; label: string }[] = [
+  { key: 'focused', label: 'Next 7 days' },
+  { key: 'all', label: 'Everything' },
 ]
 
 function formatChipDate(iso: string): string {
@@ -36,6 +41,82 @@ function formatChipDate(iso: string): string {
   const d = new Date(`${iso}T12:00:00Z`)
   if (Number.isNaN(d.getTime())) return iso
   return d.toLocaleDateString('en-US', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+}
+
+const segBtn = (active: boolean) =>
+  `h-full shrink-0 rounded-[9px] px-3 text-[12.5px] font-medium transition-[background-color,color,box-shadow] duration-150 cursor-pointer ${
+    active
+      ? 'bg-[var(--theme-surface-elevated)] text-[var(--theme-ink)] font-semibold shadow-xs'
+      : 'text-[var(--theme-ink-muted)] hover:text-[var(--theme-ink)]'
+  }`
+
+const selectCls =
+  'ui-control ui-btn-tonal w-full appearance-none truncate pl-3 pr-8 text-left'
+
+function Chip({
+  children,
+  onRemove,
+  tone = 'soft',
+}: {
+  children: React.ReactNode
+  onRemove: () => void
+  tone?: 'soft' | 'active' | 'warning'
+}) {
+  const toneCls =
+    tone === 'warning'
+      ? 'bg-[var(--theme-warning-bg)] text-[var(--theme-warning-ink)] hover:bg-[var(--theme-warning-bg-hover)]'
+      : tone === 'active'
+        ? 'bg-[var(--theme-chip-active-bg)] text-[var(--theme-ink)] hover:opacity-90'
+        : 'bg-[var(--theme-surface-soft)] text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)]'
+  return (
+    <button
+      type="button"
+      onClick={onRemove}
+      className={`inline-flex max-w-[220px] items-center gap-1 rounded-full py-1 pl-3 pr-2 text-[12px] font-medium transition active:scale-[0.98] cursor-pointer ${toneCls}`}
+    >
+      <span className="truncate">{children}</span>
+      <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+    </button>
+  )
+}
+
+function ToggleRow({
+  icon,
+  label,
+  checked,
+  onToggle,
+}: {
+  icon: React.ReactNode
+  label: string
+  checked: boolean
+  onToggle: () => void
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={onToggle}
+      className="flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-[13px] font-medium text-[var(--theme-ink)] transition hover:bg-[var(--theme-surface-tint)] cursor-pointer"
+    >
+      <span className="flex items-center gap-2">
+        <span className="text-[var(--theme-ink-muted)]">{icon}</span>
+        {label}
+      </span>
+      <span
+        aria-hidden="true"
+        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+          checked ? 'bg-[var(--theme-accent)]' : 'bg-[var(--theme-border-strong)]'
+        }`}
+      >
+        <span
+          className={`absolute top-0.5 h-4 w-4 rounded-full bg-[var(--theme-surface-elevated)] shadow-xs transition-all ${
+            checked ? 'left-[18px]' : 'left-0.5'
+          }`}
+        />
+      </span>
+    </button>
+  )
 }
 
 export function FilterBar({
@@ -47,8 +128,7 @@ export function FilterBar({
   onChange,
   onClearAll,
 }: FilterBarProps) {
-  const [subjectMenuOpen, setSubjectMenuOpen] = useState(false)
-  const [filtersPopoverOpen, setFiltersPopoverOpen] = useState(false)
+  const [popoverOpen, setPopoverOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
 
   const enabledGroups = availableGroups.filter((g) => g.enabled)
@@ -61,25 +141,19 @@ export function FilterBar({
     (filters.sender ? 1 : 0) +
     (filters.groupId ? 1 : 0)
 
-  const hasActiveFilters =
-    Boolean(filters.q.trim()) ||
-    filters.kind !== 'all' ||
-    secondaryFilterCount > 0 ||
-    Boolean(filters.selectedDate)
+  // Search and kind are already visible in their own controls, so chips cover the rest.
+  const hasChips = secondaryFilterCount > 0 || Boolean(filters.selectedDate)
+  const hasAnyFilter = hasChips || filters.kind !== 'all' || Boolean(filters.q.trim())
 
   useEffect(() => {
-    if (!subjectMenuOpen && !filtersPopoverOpen) return
+    if (!popoverOpen) return
     const handlePointerDown = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setSubjectMenuOpen(false)
-        setFiltersPopoverOpen(false)
+        setPopoverOpen(false)
       }
     }
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setSubjectMenuOpen(false)
-        setFiltersPopoverOpen(false)
-      }
+      if (e.key === 'Escape') setPopoverOpen(false)
     }
     document.addEventListener('mousedown', handlePointerDown)
     window.addEventListener('keydown', handleEsc)
@@ -87,145 +161,22 @@ export function FilterBar({
       document.removeEventListener('mousedown', handlePointerDown)
       window.removeEventListener('keydown', handleEsc)
     }
-  }, [subjectMenuOpen, filtersPopoverOpen])
+  }, [popoverOpen])
 
   function toggleSubject(subj: string) {
     const exists = filters.subjects.includes(subj)
     onChange({
-      subjects: exists
-        ? filters.subjects.filter((s) => s !== subj)
-        : [...filters.subjects, subj],
+      subjects: exists ? filters.subjects.filter((s) => s !== subj) : [...filters.subjects, subj],
     })
   }
 
-  const controlBase = 'ui-control ui-btn-tonal'
-
-  const renderSecondaryControls = () => (
-    <>
-      {/* Subject multi-select */}
-      {availableSubjects.length > 0 && (
-        <div className="relative">
-          <button
-            type="button"
-            data-active={filters.subjects.length > 0}
-            aria-expanded={subjectMenuOpen}
-            onClick={() => setSubjectMenuOpen((v) => !v)}
-            className={`${controlBase} inline-flex items-center justify-between gap-2 px-3 w-full md:w-auto`}
-          >
-            <span>
-              {filters.subjects.length > 0 ? `Subjects (${filters.subjects.length})` : 'Subjects'}
-            </span>
-            <ChevronDown
-              className={`w-3.5 h-3.5 text-[var(--theme-ink-muted)] transition-transform duration-150 ${
-                subjectMenuOpen ? 'rotate-180' : ''
-              }`}
-              aria-hidden="true"
-            />
-          </button>
-
-          {subjectMenuOpen && (
-            <div className="absolute left-0 mt-1.5 z-30 w-56 max-w-[calc(100vw-2rem)] rounded-xl bg-[var(--theme-surface-overlay)] border border-[var(--theme-border-strong)] shadow-xl p-2 space-y-1 max-h-60 overflow-y-auto">
-              {availableSubjects.map((subj) => {
-                const checked = filters.subjects.includes(subj)
-                return (
-                  <label
-                    key={subj}
-                    className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)] cursor-pointer"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleSubject(subj)}
-                      className="rounded border-[var(--theme-border-strong)] accent-[var(--theme-accent)]"
-                    />
-                    <span className="truncate">{subj}</span>
-                  </label>
-                )
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      <button
-        type="button"
-        aria-pressed={filters.urgentOnly}
-        onClick={() => onChange({ urgentOnly: !filters.urgentOnly })}
-        className={`ui-control w-full md:w-auto px-3 ${
-          filters.urgentOnly
-            ? 'bg-[var(--theme-warning-bg)] text-[var(--theme-warning-ink)] font-semibold hover:bg-[var(--theme-warning-bg-hover)]'
-            : 'ui-btn-tonal'
-        }`}
-      >
-        Urgent only
-      </button>
-
-      <button
-        type="button"
-        data-active={filters.hasAttachment}
-        aria-pressed={filters.hasAttachment}
-        onClick={() => onChange({ hasAttachment: !filters.hasAttachment })}
-        className={`${controlBase} w-full md:w-auto inline-flex items-center justify-center md:justify-start gap-1.5 px-3`}
-      >
-        <Paperclip className="w-3.5 h-3.5" />
-        <span>Has attachment</span>
-      </button>
-
-      {enabledGroups.length > 1 && (
-        <div className="relative">
-          <select
-            aria-label="Filter by Telegram group"
-            data-active={Boolean(filters.groupId)}
-            value={filters.groupId ? String(filters.groupId) : ''}
-            onChange={(e) => onChange({ groupId: e.target.value ? e.target.value : null })}
-            className={`${controlBase} appearance-none pl-3 pr-8 max-w-full md:max-w-[185px] w-full truncate`}
-          >
-            <option value="">All groups ({enabledGroups.length})</option>
-            {enabledGroups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.title}
-              </option>
-            ))}
-          </select>
-          <ChevronDown
-            className="w-3.5 h-3.5 text-[var(--theme-ink-muted)] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
-            aria-hidden="true"
-          />
-        </div>
-      )}
-
-      {availableSenders.length > 0 && (
-        <div className="relative">
-          <select
-            aria-label="Filter by sender"
-            data-active={Boolean(filters.sender)}
-            value={filters.sender}
-            onChange={(e) => onChange({ sender: e.target.value })}
-            className={`${controlBase} appearance-none pl-3 pr-8 max-w-full md:max-w-[165px] w-full truncate`}
-          >
-            <option value="">All senders</option>
-            {availableSenders.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-          <ChevronDown
-            className="w-3.5 h-3.5 text-[var(--theme-ink-muted)] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
-            aria-hidden="true"
-          />
-        </div>
-      )}
-    </>
-  )
-
   return (
     <div ref={containerRef} className="space-y-2.5">
-      {/* Row 1: Search + Horizon toggle */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-        <div className="ui-input-shell relative flex-1 min-w-0 h-[38px] rounded-xl flex items-center">
+      {/* Row 1: search + horizon */}
+      <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
+        <div className="ui-input-shell relative flex h-[40px] min-w-0 flex-1 items-center rounded-xl">
           <Search
-            className="w-4 h-4 text-[var(--theme-ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--theme-ink-muted)]"
             aria-hidden="true"
           />
           <input
@@ -234,205 +185,243 @@ export function FilterBar({
             aria-label="Search updates"
             value={filters.q}
             onChange={(e) => onChange({ q: e.target.value })}
-            placeholder="Search..."
-            className="w-full h-full bg-transparent pl-9 pr-3 text-[13.5px] text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)]"
+            placeholder="Search updates"
+            className="h-full w-full bg-transparent pl-10 pr-10 text-[13.5px] text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)]"
           />
-        </div>
-
-        <div
-          role="group"
-          aria-label="Date horizon"
-          className="ui-rail grid grid-cols-2 sm:inline-flex items-center h-[38px] shrink-0"
-        >
-          <button
-            type="button"
-            onClick={() => onChange({ scope: 'focused' })}
-            className={`h-full rounded-[9px] px-2.5 text-[12.5px] font-medium transition-[background-color,color,box-shadow] duration-150 cursor-pointer ${
-              filters.scope === 'focused'
-                ? 'bg-[var(--theme-surface-elevated)] text-[var(--theme-ink)] font-semibold shadow-xs'
-                : 'text-[var(--theme-ink-muted)] hover:text-[var(--theme-ink)]'
-            }`}
-          >
-            Today &amp; next 7d
-          </button>
-          <button
-            type="button"
-            onClick={() => onChange({ scope: 'all' })}
-            className={`h-full rounded-[9px] px-2.5 text-[12.5px] font-medium transition-[background-color,color,box-shadow] duration-150 cursor-pointer ${
-              filters.scope === 'all'
-                ? 'bg-[var(--theme-surface-elevated)] text-[var(--theme-ink)] font-semibold shadow-xs'
-                : 'text-[var(--theme-ink-muted)] hover:text-[var(--theme-ink)]'
-            }`}
-          >
-            Show all
-          </button>
-        </div>
-      </div>
-
-      {/* Row 2: Type segmented rail + tonal secondary filters */}
-      <div className="relative flex flex-wrap items-center justify-between md:justify-start gap-2">
-        <div
-          role="group"
-          aria-label="Filter by kind"
-          className="ui-rail inline-flex items-center h-[38px] gap-0.5 max-w-full overflow-x-auto"
-        >
-          {KIND_CHIPS.map((c) => {
-            const active = filters.kind === c.key
-            return (
-              <button
-                key={c.key}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onChange({ kind: c.key })}
-                className={`h-full shrink-0 rounded-[9px] px-2.5 text-[12.5px] font-medium transition-[background-color,color,box-shadow] duration-150 cursor-pointer ${
-                  active
-                    ? 'bg-[var(--theme-surface-elevated)] text-[var(--theme-ink)] font-semibold shadow-xs'
-                    : 'text-[var(--theme-ink-muted)] hover:text-[var(--theme-ink)]'
-                }`}
-              >
-                {c.label}
-              </button>
-            )
-          })}
-        </div>
-
-        <span
-          className="hidden md:block h-4 w-px bg-[var(--theme-border-subtle)]"
-          aria-hidden="true"
-        />
-
-        {/* Desktop inline secondary filters */}
-        <div className="hidden md:flex flex-wrap items-center gap-1.5">
-          {renderSecondaryControls()}
-        </div>
-
-        {/* Narrow viewport collapsed "Filters" popover */}
-        <div className="md:hidden">
-          <button
-            type="button"
-            data-active={secondaryFilterCount > 0 || filtersPopoverOpen}
-            aria-expanded={filtersPopoverOpen}
-            onClick={() => setFiltersPopoverOpen((v) => !v)}
-            className={`${controlBase} inline-flex items-center gap-1.5 px-3`}
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Filters</span>
-            {secondaryFilterCount > 0 && (
-              <span className="rounded-md bg-[var(--theme-accent)] px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-[var(--theme-accent-ink)]">
-                {secondaryFilterCount}
-              </span>
-            )}
-            <ChevronDown
-              className={`w-3.5 h-3.5 text-[var(--theme-ink-muted)] transition-transform duration-150 ${
-                filtersPopoverOpen ? 'rotate-180' : ''
-              }`}
+          {!filters.q && (
+            <kbd
               aria-hidden="true"
-            />
-          </button>
-
-          {filtersPopoverOpen && (
-            <div
-              data-filters-popover
-              className="absolute left-0 right-0 sm:left-auto sm:right-0 top-full mt-1.5 z-30 sm:w-72 rounded-2xl bg-[var(--theme-surface-overlay)] border border-[var(--theme-border-strong)] shadow-xl p-3 flex flex-col gap-2"
+              className="pointer-events-none absolute right-3 hidden rounded-md border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--theme-ink-subtle)] sm:block"
             >
-              {renderSecondaryControls()}
-            </div>
+              /
+            </kbd>
           )}
         </div>
-      </div>
 
-      {/* Row 3: Visible removable active filter chips + clean Clear all action */}
-      {hasActiveFilters && (
-        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-          {filters.selectedDate && (
+        <div
+          role="group"
+          aria-label="Date range"
+          className="ui-rail grid h-[40px] shrink-0 grid-cols-2 items-center sm:inline-flex"
+        >
+          {SCOPE_OPTIONS.map((o) => (
             <button
+              key={o.key}
               type="button"
-              onClick={() => onChange({ selectedDate: null })}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--theme-chip-active-bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-ink)] hover:opacity-90 active:scale-[0.98] transition cursor-pointer"
+              aria-pressed={filters.scope === o.key}
+              onClick={() => onChange({ scope: o.key })}
+              className={segBtn(filters.scope === o.key)}
             >
-              Showing {formatChipDate(filters.selectedDate)}
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          )}
-          {filters.kind !== 'all' && (
-            <button
-              type="button"
-              onClick={() => onChange({ kind: 'all' })}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--theme-surface-soft)] hover:bg-[var(--theme-surface-tint)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-ink-body)] active:scale-[0.98] transition cursor-pointer"
-            >
-              Type: {filters.kind}
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          )}
-          {filters.subjects.map((subj) => (
-            <button
-              key={subj}
-              type="button"
-              onClick={() => toggleSubject(subj)}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--theme-surface-soft)] hover:bg-[var(--theme-surface-tint)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-ink-body)] active:scale-[0.98] transition cursor-pointer"
-            >
-              {subj}
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              {o.label}
             </button>
           ))}
-          {filters.urgentOnly && (
+        </div>
+      </div>
+
+      {/* Row 2: kind rail + one Filters button */}
+      <div className="relative flex items-center justify-between gap-2">
+        <div
+          role="group"
+          aria-label="Filter by type"
+          className="ui-rail inline-flex h-[38px] max-w-full items-center gap-0.5 overflow-x-auto"
+        >
+          {KIND_CHIPS.map((c) => (
             <button
+              key={c.key}
               type="button"
-              onClick={() => onChange({ urgentOnly: false })}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--theme-warning-bg)] hover:bg-[var(--theme-warning-bg-hover)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-warning-ink)] active:scale-[0.98] transition cursor-pointer"
+              aria-pressed={filters.kind === c.key}
+              onClick={() => onChange({ kind: c.key })}
+              className={segBtn(filters.kind === c.key)}
             >
-              Urgent
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              {c.label}
             </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          data-active={secondaryFilterCount > 0 || popoverOpen}
+          aria-expanded={popoverOpen}
+          aria-haspopup="dialog"
+          onClick={() => setPopoverOpen((v) => !v)}
+          className="ui-control ui-btn-tonal inline-flex shrink-0 items-center gap-2 px-3.5"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Filters</span>
+          {secondaryFilterCount > 0 && (
+            <span className="rounded-md bg-[var(--theme-accent)] px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-[var(--theme-accent-ink)]">
+              {secondaryFilterCount}
+            </span>
+          )}
+        </button>
+
+        {popoverOpen && (
+          <div
+            role="dialog"
+            aria-label="More filters"
+            data-filters-popover
+            className="absolute right-0 top-full z-30 mt-2 w-full space-y-4 rounded-2xl border border-[var(--theme-border-strong)] bg-[var(--theme-surface-overlay)] p-3.5 shadow-xl sm:w-[360px]"
+          >
+            <div className="space-y-0.5">
+              <ToggleRow
+                icon={<Zap className="h-4 w-4" />}
+                label="Urgent only"
+                checked={filters.urgentOnly}
+                onToggle={() => onChange({ urgentOnly: !filters.urgentOnly })}
+              />
+              <ToggleRow
+                icon={<Paperclip className="h-4 w-4" />}
+                label="Has attachment"
+                checked={filters.hasAttachment}
+                onToggle={() => onChange({ hasAttachment: !filters.hasAttachment })}
+              />
+            </div>
+
+            {availableSubjects.length > 0 && (
+              <div>
+                <p className="mb-2 px-1 text-[12px] font-semibold text-[var(--theme-ink-body)]">
+                  Subjects
+                </p>
+                <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
+                  {availableSubjects.map((subj) => {
+                    const checked = filters.subjects.includes(subj)
+                    return (
+                      <button
+                        key={subj}
+                        type="button"
+                        aria-pressed={checked}
+                        onClick={() => toggleSubject(subj)}
+                        className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[12.5px] font-medium transition cursor-pointer ${
+                          checked
+                            ? 'border-[var(--theme-accent)] bg-[var(--theme-accent)] text-[var(--theme-accent-ink)]'
+                            : 'border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-body)] hover:border-[var(--theme-border-strong)]'
+                        }`}
+                      >
+                        {checked && <Check className="h-3 w-3" strokeWidth={3} aria-hidden="true" />}
+                        {subj}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {(enabledGroups.length > 1 || availableSenders.length > 0) && (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {enabledGroups.length > 1 && (
+                  <div className="relative">
+                    <select
+                      aria-label="Filter by Telegram group"
+                      data-active={Boolean(filters.groupId)}
+                      value={filters.groupId ? String(filters.groupId) : ''}
+                      onChange={(e) => onChange({ groupId: e.target.value ? e.target.value : null })}
+                      className={selectCls}
+                    >
+                      <option value="">All groups</option>
+                      {enabledGroups.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.title}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--theme-ink-muted)]"
+                      aria-hidden="true"
+                    />
+                  </div>
+                )}
+                {availableSenders.length > 0 && (
+                  <div className="relative">
+                    <select
+                      aria-label="Filter by sender"
+                      data-active={Boolean(filters.sender)}
+                      value={filters.sender}
+                      onChange={(e) => onChange({ sender: e.target.value })}
+                      className={selectCls}
+                    >
+                      <option value="">All senders</option>
+                      {availableSenders.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--theme-ink-muted)]"
+                      aria-hidden="true"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {secondaryFilterCount > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  onChange({
+                    subjects: [],
+                    urgentOnly: false,
+                    hasAttachment: false,
+                    sender: '',
+                    groupId: null,
+                  })
+                }
+                className="rounded-lg px-2 py-1 text-[12.5px] font-medium ui-btn-ghost"
+              >
+                Reset these filters
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Active filter chips (only what isn't already visible above) */}
+      {hasChips && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {filters.selectedDate && (
+            <Chip tone="active" onRemove={() => onChange({ selectedDate: null })}>
+              {formatChipDate(filters.selectedDate)}
+            </Chip>
+          )}
+          {filters.subjects.map((subj) => (
+            <Chip key={subj} onRemove={() => toggleSubject(subj)}>
+              {subj}
+            </Chip>
+          ))}
+          {filters.urgentOnly && (
+            <Chip tone="warning" onRemove={() => onChange({ urgentOnly: false })}>
+              Urgent
+            </Chip>
           )}
           {filters.hasAttachment && (
-            <button
-              type="button"
-              onClick={() => onChange({ hasAttachment: false })}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--theme-surface-soft)] hover:bg-[var(--theme-surface-tint)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-ink-body)] active:scale-[0.98] transition cursor-pointer"
-            >
-              Has attachment
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
+            <Chip onRemove={() => onChange({ hasAttachment: false })}>Has attachment</Chip>
           )}
           {selectedGroupObj && (
-            <button
-              type="button"
-              onClick={() => onChange({ groupId: null })}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--theme-chip-active-bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-ink)] hover:opacity-90 active:scale-[0.98] transition cursor-pointer"
-            >
-              Group: {selectedGroupObj.title}
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
+            <Chip tone="active" onRemove={() => onChange({ groupId: null })}>
+              {selectedGroupObj.title}
+            </Chip>
           )}
-          {filters.sender && (
-            <button
-              type="button"
-              onClick={() => onChange({ sender: '' })}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--theme-surface-soft)] hover:bg-[var(--theme-surface-tint)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-ink-body)] active:scale-[0.98] transition cursor-pointer"
-            >
-              Sender: {filters.sender}
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          )}
-          {filters.q.trim() && (
-            <button
-              type="button"
-              onClick={() => onChange({ q: '' })}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--theme-surface-soft)] hover:bg-[var(--theme-surface-tint)] px-2.5 py-1 text-[12px] font-medium text-[var(--theme-ink-body)] active:scale-[0.98] transition cursor-pointer"
-            >
-              “{filters.q.trim()}”
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onClearAll}
-            className="rounded-lg px-2.5 py-1 text-[12.5px] font-medium ui-btn-ghost"
-          >
-            Clear all
-          </button>
+          {filters.sender && <Chip onRemove={() => onChange({ sender: '' })}>{filters.sender}</Chip>}
         </div>
+      )}
+
+      {hasAnyFilter && !hasChips && (filters.kind !== 'all' || filters.q.trim()) && (
+        <button
+          type="button"
+          onClick={onClearAll}
+          className="rounded-lg px-2 py-1 text-[12.5px] font-medium ui-btn-ghost"
+        >
+          Clear all
+        </button>
+      )}
+      {hasChips && (
+        <button
+          type="button"
+          onClick={onClearAll}
+          className="-mt-1 rounded-lg px-2 py-1 text-[12.5px] font-medium ui-btn-ghost"
+        >
+          Clear all
+        </button>
       )}
     </div>
   )

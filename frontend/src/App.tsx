@@ -1122,6 +1122,7 @@ export default function App() {
                                 style={{ overflow: 'hidden' }}
                               >
                                 <div className="space-y-2.5 pb-0.5">
+                                  <AnimatePresence initial={false}>
                                   {visibleSlice.map((item, idx) => (
                                     <AnimatedRow
                                       key={item.id}
@@ -1188,6 +1189,7 @@ export default function App() {
                                       />
                                     </AnimatedRow>
                                   ))}
+                                  </AnimatePresence>
 
                                   {remainingCount > 0 && (
                                     <button

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { animate, motion, useReducedMotion } from 'motion/react'
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.23, 1, 0.32, 1]
 
@@ -12,8 +12,9 @@ interface AnimatedRowProps {
 }
 
 /**
- * Coordinates smooth row entrance on initial mount alongside Framer Motion
- * layout position transitions for reordering, pinning, and priority changes.
+ * Coordinates smooth row entrance on initial mount, a short exit when a row is
+ * removed (needs an <AnimatePresence> around the list), and layout position
+ * transitions for reordering, pinning, and priority changes.
  */
 export function AnimatedRow({
   rowId,
@@ -32,7 +33,12 @@ export function AnimatedRow({
       layoutId={reduced ? undefined : `feed-row-${rowId}`}
       className={`w-full min-w-0 relative ${isElevated ? 'z-10' : 'z-0'}`}
       initial={shouldAnimateMount ? { opacity: 0, y: 6 } : false}
-      animate={{ opacity: 1, y: 0 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={
+        reduced
+          ? { opacity: 0, transition: { duration: 0.01 } }
+          : { opacity: 0, scale: 0.97, transition: { duration: 0.16, ease: EASE_OUT_EXPO } }
+      }
       transition={{
         layout: {
           duration: reduced ? 0 : 0.24,
@@ -60,41 +66,39 @@ interface CountUpProps {
   className?: string
 }
 
+/**
+ * Animates between numbers. Starts from whatever is currently on screen, so
+ * rapid changes glide instead of snapping. The first render shows the value
+ * immediately (no count-up from zero on load).
+ */
 export function CountUp({ value, className = '' }: CountUpProps) {
   const reduced = useReducedMotion()
   const [display, setDisplay] = useState(value)
-  const prevRef = useRef(value)
-  const hasHydratedRef = useRef(false)
+  const liveRef = useRef(value)
+  const isFirstRef = useRef(true)
 
   useEffect(() => {
-    if (reduced || !hasHydratedRef.current) {
+    if (isFirstRef.current || reduced) {
+      isFirstRef.current = false
+      liveRef.current = value
       setDisplay(value)
-      prevRef.current = value
-      if (value > 0) hasHydratedRef.current = true
       return
     }
-    const start = prevRef.current
-    const diff = value - start
-    if (diff === 0) return
+    if (liveRef.current === value) return
 
-    const duration = 220
-    const startTime = performance.now()
-    let rafId = 0
-
-    const tick = (now: number) => {
-      const elapsed = now - startTime
-      const t = Math.min(elapsed / duration, 1)
-      const eased = 1 - Math.pow(1 - t, 3)
-      setDisplay(Math.round(start + diff * eased))
-      if (t < 1) {
-        rafId = requestAnimationFrame(tick)
-      } else {
-        prevRef.current = value
-      }
-    }
-
-    rafId = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(rafId)
+    const controls = animate(liveRef.current, value, {
+      duration: 0.3,
+      ease: EASE_OUT_EXPO,
+      onUpdate: (v) => {
+        liveRef.current = v
+        setDisplay(Math.round(v))
+      },
+      onComplete: () => {
+        liveRef.current = value
+        setDisplay(value)
+      },
+    })
+    return () => controls.stop()
   }, [value, reduced])
 
   return <span className={`tabular-nums ${className}`}>{display}</span>
