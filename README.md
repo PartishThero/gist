@@ -7,7 +7,7 @@ Everything (your Telegram session, monitored group chats, Gemini API key, person
 ## Deploy to Vercel
 
 1. Push/import this repo into Vercel (`vercel.json` automatically serves `frontend/` via Vite and `backend/` via FastAPI under `/api/*`).
-2. Open your deployed URL, click **Connect Telegram & Gemini**, enter your Gemini API key, log in with Telegram (API ID, API Hash, phone + OTP), select the groups you want to monitor, and click **Sync now**.
+2. Open your deployed URL, follow **1. Telegram / 2. Gemini Key / 3. Groups** (or click the Connections icon), log in with Telegram (API ID, API Hash, phone + OTP), add your Gemini key & groups, and click **Sync**.
 
 ## Local Development
 

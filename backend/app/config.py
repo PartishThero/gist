@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
 
@@ -32,7 +32,7 @@ def _safe_timezone(raw: str) -> str:
     try:
         ZoneInfo(tz_name)
         return tz_name
-    except Exception:
+    except (ZoneInfoNotFoundError, ValueError):
         return "Asia/Kolkata"
 
 

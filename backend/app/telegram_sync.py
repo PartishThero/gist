@@ -6,7 +6,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from telethon import TelegramClient
@@ -44,8 +44,8 @@ async def _telegram_client(
     finally:
         try:
             await client.disconnect()
-        except Exception:
-            pass
+        except (OSError, TimeoutError, RuntimeError) as exc:
+            logger.debug("Telegram disconnect cleanup skipped: %s", exc)
 
 
 def _resolve_target_entity(group_id: str) -> int | str:
@@ -137,7 +137,8 @@ def _parse_overlap_tail(items: list[dict[str, Any]] | None) -> list[RawMessage]:
                     is_context_only=True,
                 )
             )
-        except Exception:
+        except (KeyError, TypeError, ValueError) as exc:
+            logger.debug("Ignoring malformed overlap tail entry: %s", exc)
             continue
     return out
 
@@ -321,7 +322,7 @@ async def sync_stateless_groups(
                         sender_cache[int(sid_key)] = (s_name, s_user, s_role)
 
                 att_name, att_type = _extract_attachment_info(msg)
-                ts_iso = msg.date.astimezone(timezone.utc).isoformat() if msg.date else ""
+                ts_iso = msg.date.astimezone(UTC).isoformat() if msg.date else ""
                 reply_to = getattr(getattr(msg, "reply_to", None), "reply_to_msg_id", None)
                 raw_msgs.append(
                     RawMessage(
@@ -393,5 +394,5 @@ async def sync_stateless_groups(
         "messages_fetched": total_fetched,
         "signals_kept": total_signals,
         "items_extracted": len(extracted_items),
-        "last_synced_at": datetime.now(timezone.utc).isoformat(),
+        "last_synced_at": datetime.now(UTC).isoformat(),
     }

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -19,12 +19,12 @@ from .prefilter import RawMessage, format_batch_for_llm
 
 def _to_utc_iso(ts_str: str) -> str:
     try:
-        dt = datetime.fromisoformat(str(ts_str).replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(str(ts_str))
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc).isoformat()
-    except Exception:
-        return datetime.now(timezone.utc).isoformat()
+            dt = dt.replace(tzinfo=UTC)
+        return dt.astimezone(UTC).isoformat()
+    except (TypeError, ValueError):
+        return datetime.now(UTC).isoformat()
 
 logger = logging.getLogger(__name__)
 
@@ -181,12 +181,12 @@ def _localize_messages_for_prompt(messages: list[RawMessage], tz_name: str) -> l
     for m in messages:
         ts_str = m.timestamp_iso
         try:
-            dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+            dt = datetime.fromisoformat(ts_str)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=tz)
             ts_str = dt.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z")
-        except Exception:
-            pass
+        except ValueError as exc:
+            logger.debug("Skipping timestamp localization for %r: %s", ts_str, exc)
         localized.append(
             RawMessage(
                 msg_id=m.msg_id,
@@ -261,7 +261,6 @@ def normalize_extracted_updates(
                 "original_excerpt": (src_msg.text or "")[:280],
                 "telegram_link": build_telegram_link(group_id, src_msg.msg_id),
                 "status": "active",
-                "is_demo": False,
                 "msg_timestamp": _to_utc_iso(src_msg.timestamp_iso),
             }
         )

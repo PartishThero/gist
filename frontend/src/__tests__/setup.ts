@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 
-// Mock matchMedia for motion/react reduced-motion checks in jsdom
+// Mock matchMedia and scrollTo for jsdom test runs without noise
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
   value: (query: string) => ({
@@ -13,4 +13,9 @@ Object.defineProperty(window, 'matchMedia', {
     removeEventListener: () => {},
     dispatchEvent: () => false,
   }),
+})
+
+Object.defineProperty(window, 'scrollTo', {
+  writable: true,
+  value: () => {},
 })

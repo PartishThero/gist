@@ -2,4 +2,9 @@
 
 from __future__ import annotations
 
-from app.main import app  # noqa: F401
+try:
+    from backend.app.main import app
+except ModuleNotFoundError:
+    from app.main import app  # type: ignore[no-redef]
+
+__all__ = ["app"]

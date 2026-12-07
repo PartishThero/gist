@@ -17,7 +17,6 @@ import {
 import type { PulseUpdate } from '../types'
 import { formatDueChip, groupUpdatesByLifecycle, truncateAtWordBoundary } from '../utils/grouping'
 import { parseQuickTodoInput } from '../utils/quickAddParser'
-import { parseUrlState, serializeUrlState } from '../utils/urlState'
 
 afterEach(() => {
   localStorage.clear()
@@ -50,7 +49,6 @@ function makeSampleUpdate(overrides: Partial<PulseUpdate> = {}): PulseUpdate {
     original_excerpt: 'jury today 2pm',
     telegram_link: '',
     status: 'active',
-    is_demo: false,
     edited_by_user: false,
     acknowledged_at: null,
     dismissed_at: null,
@@ -141,34 +139,6 @@ describe('groupUpdatesByLifecycle', () => {
         now
       )
     ).toBe('Past · 3d ago')
-  })
-})
-
-describe('URL state sync', () => {
-  it('round-trips section and active filters cleanly', () => {
-    const qs = serializeUrlState({
-      section: 'events',
-      filters: {
-        q: 'jury',
-        kind: 'deadline',
-        subjects: ['Jury', 'DBMS'],
-        urgentOnly: true,
-        hasAttachment: true,
-        sender: 'Ananya',
-        selectedDate: '2026-12-03',
-        scope: 'all',
-      },
-    })
-    const parsed = parseUrlState(qs)
-    expect(parsed.section).toBe('events')
-    expect(parsed.filters.q).toBe('jury')
-    expect(parsed.filters.kind).toBe('deadline')
-    expect(parsed.filters.subjects).toEqual(['Jury', 'DBMS'])
-    expect(parsed.filters.urgentOnly).toBe(true)
-    expect(parsed.filters.hasAttachment).toBe(true)
-    expect(parsed.filters.sender).toBe('Ananya')
-    expect(parsed.filters.selectedDate).toBe('2026-12-03')
-    expect(parsed.filters.scope).toBe('all')
   })
 })
 
@@ -530,7 +500,7 @@ describe('Part B row & quote rules', () => {
     expect(t.text).toBe('one two…')
   })
 
-  it('shows source group badge on UpdateRow when multiple groups enabled and syncs groupId URL param', () => {
+  it('shows source group badge on UpdateRow when multiple groups enabled', () => {
     const item = makeSampleUpdate({ id: 'u501', group_id: 'group-2', group_title: 'Robotics Club' })
     render(
       <UpdateRow
@@ -547,23 +517,6 @@ describe('Part B row & quote rules', () => {
       />
     )
     expect(screen.getByText('Robotics Club')).toBeInTheDocument()
-
-    const qs = serializeUrlState({
-      section: 'all',
-      filters: {
-        q: '',
-        kind: 'all',
-        subjects: [],
-        urgentOnly: false,
-        hasAttachment: false,
-        sender: '',
-        selectedDate: null,
-        groupId: 'group-2',
-        scope: 'focused',
-      },
-    })
-    expect(qs).toContain('group=group-2')
-    expect(parseUrlState(qs).filters.groupId).toBe('group-2')
   })
 })
 

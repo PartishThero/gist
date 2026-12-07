@@ -606,11 +606,7 @@ export function UpdateRow({
                   </a>
                 ) : (
                   <span className="text-[12px] text-[#475569]">
-                    {item.is_personal
-                      ? 'Personal todo'
-                      : item.is_demo
-                        ? 'Sample preview'
-                        : 'Deep-link unavailable'}
+                    {item.is_personal ? 'Personal todo' : 'Deep-link unavailable'}
                   </span>
                 )}
               </div>

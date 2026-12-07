@@ -85,7 +85,6 @@ export interface PulseUpdate {
   original_excerpt: string
   telegram_link: string
   status: UpdateStatus
-  is_demo: boolean
   is_personal?: boolean
   manual_order?: number | null
   edited_by_user: boolean

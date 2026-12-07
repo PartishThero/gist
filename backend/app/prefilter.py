@@ -73,10 +73,7 @@ def is_noise_message(msg: RawMessage) -> bool:
     if lowered in LOW_SIGNAL_EXACT and msg.reaction_count < 3:
         return True
 
-    if len(text) <= 12 and msg.reply_to_msg_id is None and msg.reaction_count < 3:
-        return True
-
-    return False
+    return bool(len(text) <= 12 and msg.reply_to_msg_id is None and msg.reaction_count < 3)
 
 
 def format_batch_for_llm(messages: list[RawMessage]) -> str:

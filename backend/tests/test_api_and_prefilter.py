@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -11,11 +12,17 @@ from backend.app.config import Settings
 from backend.app.gemini_extractor import (
     BatchExtractionResult,
     ExtractedUpdate,
+    InvalidGeminiKeyError,
     extract_updates_from_batch,
     normalize_extracted_updates,
 )
 from backend.app.main import create_app
-from backend.app.prefilter import RawMessage, format_batch_for_llm, is_noise_message, strip_pii
+from backend.app.prefilter import (
+    RawMessage,
+    format_batch_for_llm,
+    is_noise_message,
+    strip_pii,
+)
 
 
 def test_prefilter_drops_noise_and_keeps_signals_and_redacts_pii() -> None:
@@ -138,14 +145,12 @@ def test_normalize_extracted_updates_enforces_overlap_guard() -> None:
     assert len(normalized) == 1
     assert normalized[0]["title"] == "Submit A3 jury sheets"
     assert normalized[0]["primary_msg_id"] == 11
-    assert normalized[0]["is_demo"] is False
+    assert normalized[0]["status"] == "active"
     assert normalized[0]["telegram_link"].startswith("https://t.me/c/123456/11")
 
 
 def test_extract_updates_from_batch_invalid_key_raises_400_on_sync(monkeypatch) -> None:
     async def _fake_sync(**kwargs):
-        from backend.app.gemini_extractor import InvalidGeminiKeyError
-
         raise InvalidGeminiKeyError("Gemini API key was rejected.")
 
     monkeypatch.setattr("backend.app.main.sync_stateless_groups", _fake_sync)
@@ -170,9 +175,6 @@ def test_extract_updates_from_batch_invalid_key_raises_400_on_sync(monkeypatch) 
 
 
 def test_extract_updates_from_batch_rejects_bad_gemini_key_directly(monkeypatch) -> None:
-    import asyncio
-    from backend.app.gemini_extractor import InvalidGeminiKeyError
-
     monkeypatch.setattr("backend.app.gemini_extractor.genai.Client", lambda **kw: object())
 
     def _boom(*args, **kwargs):
@@ -305,7 +307,7 @@ def test_sync_stateless_groups_maps_supersede_alias_and_advances_cursor(monkeypa
     fake_msg = SimpleNamespace(
         id=205,
         message="Jury shifted to 4pm today in room 302",
-        date=datetime(2026, 12, 7, 8, 30, tzinfo=timezone.utc),
+        date=datetime(2026, 12, 7, 8, 30, tzinfo=UTC),
         sender_id=42,
         get_sender=_fake_get_sender,
         document=None,

@@ -3,6 +3,8 @@ data/
 backend/.venv/
 backend/**/__pycache__/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 frontend/node_modules/
 frontend/dist/
 .DS_Store
