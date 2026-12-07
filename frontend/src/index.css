@@ -13,55 +13,55 @@
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
   /* ==========================================================================
-     THEME PALETTE (:root) — Change values here to restyle the entire app!
+     THEME PALETTE (:root) — Olive / Moss Green (#354C2B .. #C3CA92)
      ========================================================================== */
-  --theme-accent: #064E3B;                /* Primary buttons, active tab, checkbox, today pill */
-  --theme-accent-hover: #065F46;          /* Button hover & dark accent text */
-  --theme-accent-mid: #047857;            /* Active borders, links, highlight icons */
-  --theme-accent-bright: #059669;         /* Calendar scheduled dot */
-  --theme-accent-light: #10B981;          /* Clock second hand & live accents */
-  --theme-accent-ring: rgba(6, 78, 59, 0.45);
-  --theme-accent-glow: rgba(6, 95, 70, 0.20);
-  --theme-backdrop-scrim: rgba(5, 46, 22, 0.35);
+  --theme-accent: #354C2B;                /* Primary buttons, active tab, checkbox, today pill */
+  --theme-accent-hover: #4E653D;          /* Button hover & dark accent text */
+  --theme-accent-mid: #697E50;            /* Active borders, links, highlight icons */
+  --theme-accent-bright: #859864;         /* Calendar scheduled dot */
+  --theme-accent-light: #A4B17B;          /* Clock second hand & live accents */
+  --theme-accent-ring: rgba(53, 76, 43, 0.45);
+  --theme-accent-glow: rgba(78, 101, 61, 0.22);
+  --theme-backdrop-scrim: rgba(38, 56, 30, 0.40);
 
   /* Ink / Text Hierarchy */
-  --theme-ink: #062E22;                   /* Headings & primary text */
-  --theme-ink-strong: #0F2E22;            /* Group titles & strong labels */
-  --theme-ink-body: #1F4736;              /* Body copy & default button text */
-  --theme-ink-muted: #466D5B;             /* Secondary labels, meta & icons */
-  --theme-ink-subtle: #5A8170;            /* Placeholders & helper copy */
-  --theme-ink-faint: #7DA390;             /* Adjacent month dates & subtle dividers */
+  --theme-ink: #25361E;                   /* Headings & primary text */
+  --theme-ink-strong: #354C2B;            /* Group titles & strong labels */
+  --theme-ink-body: #4E653D;              /* Body copy & default button text */
+  --theme-ink-muted: #697E50;             /* Secondary labels, meta & icons */
+  --theme-ink-subtle: #75895D;            /* Placeholders & helper copy */
+  --theme-ink-faint: #859864;             /* Adjacent month dates & subtle dividers */
 
   /* Page Background & Glass Surfaces */
-  --theme-bg-glow: #F4FBF6;
-  --theme-bg-start: #E5F3EA;
-  --theme-bg-mid: #D6EBDD;
-  --theme-bg-end: #C5E1CE;
-  --theme-shell-bg: rgba(242, 250, 245, 0.80);
-  --theme-shell-border: rgba(255, 255, 255, 0.78);
-  --theme-panel-bg: rgba(255, 255, 255, 0.78);
-  --theme-panel-border: rgba(219, 238, 225, 0.90);
-  --theme-card-bg: rgba(255, 255, 255, 0.92);
-  --theme-card-border: rgba(203, 228, 211, 0.92);
-  --theme-shadow-color: rgba(6, 78, 59, 0.08);
-  --theme-shadow-soft: rgba(6, 78, 59, 0.045);
+  --theme-bg-glow: #F2F4E3;
+  --theme-bg-start: #E6EAD0;
+  --theme-bg-mid: #D5DCAC;
+  --theme-bg-end: #C3CA92;
+  --theme-shell-bg: rgba(235, 239, 212, 0.72);
+  --theme-shell-border: rgba(195, 202, 146, 0.55);
+  --theme-panel-bg: rgba(252, 253, 246, 0.86);
+  --theme-panel-border: rgba(164, 177, 123, 0.45);
+  --theme-card-bg: rgba(255, 255, 250, 0.94);
+  --theme-card-border: rgba(164, 177, 123, 0.50);
+  --theme-shadow-color: rgba(53, 76, 43, 0.10);
+  --theme-shadow-soft: rgba(53, 76, 43, 0.05);
 
   /* Surface Tints & Chips */
-  --theme-surface-soft: #F5FBF6;
-  --theme-surface-tint: #EDF7F0;
-  --theme-surface-tint-hover: #DDF0E4;
-  --theme-chip-active-bg: #D1FAE5;
-  --theme-badge-bg: #ECFDF5;
-  --theme-badge-border: #A7F3D0;
-  --theme-hatch-bg: rgba(240, 250, 244, 0.95);
-  --theme-hatch-line: rgba(6, 95, 70, 0.045);
+  --theme-surface-soft: #F6F8EC;
+  --theme-surface-tint: #ECEFD9;
+  --theme-surface-tint-hover: #DFE4C1;
+  --theme-chip-active-bg: #D8DFB4;
+  --theme-badge-bg: #EFF2DF;
+  --theme-badge-border: #A4B17B;
+  --theme-hatch-bg: rgba(242, 245, 226, 0.96);
+  --theme-hatch-line: rgba(78, 101, 61, 0.06);
 
   /* Borders & Scrollbar */
-  --theme-border: #CFE3D5;
-  --theme-border-strong: #A9CCB5;
-  --theme-border-subtle: #D7EBDD;
-  --theme-scroll-thumb: #A7D3B7;
-  --theme-scroll-hover: #6EE7B7;
+  --theme-border: #C3CA92;
+  --theme-border-strong: #A4B17B;
+  --theme-border-subtle: #DDE2BE;
+  --theme-scroll-thumb: #A4B17B;
+  --theme-scroll-hover: #859864;
 }
 
 html,
