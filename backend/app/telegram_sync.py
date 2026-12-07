@@ -6,7 +6,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from telethon import TelegramClient
@@ -29,6 +29,9 @@ from .gemini_extractor import extract_updates_from_batch
 from .prefilter import RawMessage, is_noise_message
 
 logger = logging.getLogger(__name__)
+
+BACKFILL_DAYS = 183  # ~6 months
+BACKFILL_CHUNK_LIMIT = 90
 
 
 @asynccontextmanager
@@ -277,7 +280,10 @@ async def sync_stateless_groups(
     group_cursors: dict[str, dict[str, Any]] = {}
     total_fetched = 0
     total_signals = 0
+    gemini_calls = 0
+    needs_more_backfill = False
     sender_cache: dict[int, tuple[str, str, str]] = {}
+    cutoff_dt = datetime.now(UTC) - timedelta(days=BACKFILL_DAYS)
 
     async with _telegram_client(session_string, api_id, api_hash) as client:
         try:
@@ -291,6 +297,8 @@ async def sync_stateless_groups(
             chat_id = str(grp["chat_id"]).strip()
             group_title = str(grp.get("title") or chat_id).strip()
             last_msg_id = int(grp.get("last_msg_id") or 0)
+            backfill_done = bool(grp.get("backfill_done", False))
+            backfill_min_id = int(grp.get("backfill_min_id") or 0)
             overlap_tail = _parse_overlap_tail(grp.get("last_batch_tail"))
 
             target = _resolve_target_entity(chat_id)
@@ -300,16 +308,34 @@ async def sync_stateless_groups(
 
             raw_msgs: list[RawMessage] = []
             fetch_kwargs: dict[str, Any] = {}
-            if last_msg_id > 0:
-                fetch_kwargs["min_id"] = last_msg_id
-                fetch_kwargs["limit"] = 100
+            if backfill_done:
+                if last_msg_id > 0:
+                    fetch_kwargs["min_id"] = last_msg_id
+                fetch_kwargs["limit"] = 200
             else:
-                fetch_kwargs["limit"] = base_settings.backfill_limit
+                fetch_kwargs["limit"] = BACKFILL_CHUNK_LIMIT
+                if backfill_min_id > 0:
+                    fetch_kwargs["offset_id"] = backfill_min_id
+
+            iterated_count = 0
+            reached_cutoff = False
+            lowest_seen_id = 0
+            highest_seen_id = last_msg_id
 
             async for msg in client.iter_messages(entity, **fetch_kwargs):
+                iterated_count += 1
+                msg_id_int = int(msg.id)
+                lowest_seen_id = msg_id_int if lowest_seen_id == 0 else min(lowest_seen_id, msg_id_int)
+                highest_seen_id = max(highest_seen_id, msg_id_int)
+
+                msg_dt = msg.date.astimezone(UTC) if msg.date else None
+                if not backfill_done and msg_dt and msg_dt < cutoff_dt:
+                    reached_cutoff = True
+                    break
+
                 if isinstance(msg, MessageService):
                     continue
-                if msg.id <= last_msg_id:
+                if backfill_done and last_msg_id > 0 and msg_id_int <= last_msg_id:
                     continue
 
                 sid_key = getattr(msg, "sender_id", None)
@@ -322,11 +348,11 @@ async def sync_stateless_groups(
                         sender_cache[int(sid_key)] = (s_name, s_user, s_role)
 
                 att_name, att_type = _extract_attachment_info(msg)
-                ts_iso = msg.date.astimezone(UTC).isoformat() if msg.date else ""
+                ts_iso = msg_dt.isoformat() if msg_dt else ""
                 reply_to = getattr(getattr(msg, "reply_to", None), "reply_to_msg_id", None)
                 raw_msgs.append(
                     RawMessage(
-                        msg_id=int(msg.id),
+                        msg_id=msg_id_int,
                         sender_name=s_name,
                         sender_username=s_user,
                         sender_role=s_role,
@@ -340,11 +366,21 @@ async def sync_stateless_groups(
                     )
                 )
 
+            if not backfill_done and not reached_cutoff and iterated_count < BACKFILL_CHUNK_LIMIT:
+                reached_cutoff = True
+
             raw_msgs.sort(key=lambda m: m.msg_id)
             total_fetched += len(raw_msgs)
+            next_backfill_done = True if backfill_done else bool(reached_cutoff or iterated_count == 0)
+            next_backfill_min_id = lowest_seen_id if (not backfill_done and lowest_seen_id > 0) else backfill_min_id
+            if not next_backfill_done:
+                needs_more_backfill = True
+
             if not raw_msgs:
                 group_cursors[chat_id] = {
-                    "last_msg_id": last_msg_id,
+                    "last_msg_id": max(last_msg_id, highest_seen_id),
+                    "backfill_done": next_backfill_done,
+                    "backfill_min_id": next_backfill_min_id,
                     "title": group_title,
                     "last_batch_tail": _serialize_overlap_tail(overlap_tail),
                 }
@@ -360,7 +396,7 @@ async def sync_stateless_groups(
             )
 
             batch_size = max(5, group_settings.batch_max_messages)
-            prev_overlap = list(overlap_tail)
+            prev_overlap = list(overlap_tail) if backfill_done else []
 
             for i in range(0, len(signals), batch_size):
                 chunk = signals[i : i + batch_size]
@@ -370,6 +406,7 @@ async def sync_stateless_groups(
                     group_settings,
                     open_items=prompt_open_items,
                 )
+                gemini_calls += 1
                 for item in extracted:
                     item["group_chat_id"] = chat_id
                     item["group_title"] = group_title
@@ -380,10 +417,17 @@ async def sync_stateless_groups(
                 prev_overlap = [replace(m, is_context_only=True) for m in chunk[-5:]]
 
             max_id = max(m.msg_id for m in raw_msgs)
+            tail_to_save = (
+                _serialize_overlap_tail(prev_overlap)
+                if (backfill_done or backfill_min_id == 0)
+                else _serialize_overlap_tail(overlap_tail)
+            )
             group_cursors[chat_id] = {
-                "last_msg_id": max(last_msg_id, max_id),
+                "last_msg_id": max(last_msg_id, highest_seen_id, max_id),
+                "backfill_done": next_backfill_done,
+                "backfill_min_id": next_backfill_min_id,
                 "title": group_title,
-                "last_batch_tail": _serialize_overlap_tail(prev_overlap),
+                "last_batch_tail": tail_to_save,
             }
 
     return {
@@ -393,6 +437,8 @@ async def sync_stateless_groups(
         "groups_synced": len(enabled_groups),
         "messages_fetched": total_fetched,
         "signals_kept": total_signals,
+        "gemini_calls": gemini_calls,
+        "needs_more_backfill": needs_more_backfill,
         "items_extracted": len(extracted_items),
         "last_synced_at": datetime.now(UTC).isoformat(),
     }

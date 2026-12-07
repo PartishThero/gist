@@ -62,6 +62,19 @@ const SECTION_TABS: { key: SectionKey; label: string; icon: typeof Layers }[] = 
 
 const GROUP_CAP = 6
 const EASE = [0.23, 1, 0.32, 1] as const
+const AUTO_SYNC_INTERVAL_MS = 30 * 60 * 1000
+const OPEN_SYNC_COOLDOWN_MS = 60 * 1000
+const MAX_BACKFILL_CHUNKS = 30
+
+function isWorkspaceSyncReady(ws: LocalWorkspace): boolean {
+  return Boolean(
+    ws.telegram.apiId &&
+      ws.telegram.apiHash &&
+      ws.telegram.sessionString &&
+      ws.geminiApiKey.trim() &&
+      ws.groups.some((g) => g.enabled)
+  )
+}
 
 function loadBoolPref(key: string, fallback: boolean): boolean {
   try {
@@ -181,6 +194,9 @@ export default function App() {
 
   const searchRef = useRef<HTMLInputElement | null>(null)
   const toastTimerRef = useRef<number | null>(null)
+  const syncingRef = useRef(false)
+  const connectionsModalOpenRef = useRef(connectionsModal.open)
+  connectionsModalOpenRef.current = connectionsModal.open
 
   const updateWorkspace = useCallback(
     (updater: (prev: LocalWorkspace) => LocalWorkspace): LocalWorkspace => {
@@ -259,73 +275,101 @@ export default function App() {
     setFilters(DEFAULT_FILTERS)
   }, [])
 
-  const handleSyncNow = useCallback(
-    async (overrideWorkspace?: LocalWorkspace) => {
-      const targetWs = overrideWorkspace || workspace
+  const runSync = useCallback(
+    async (overrideWorkspace?: LocalWorkspace, opts?: { silent?: boolean }) => {
+      if (syncingRef.current) return
+      const targetWs = overrideWorkspace || workspaceRef.current
+      const silent = Boolean(opts?.silent)
+
       if (
         !targetWs.telegram.apiId ||
         !targetWs.telegram.apiHash ||
         !targetWs.telegram.sessionString
       ) {
-        setConnectionsModal({ open: true, tab: 'telegram' })
-        showToast('Connect Telegram first to sync group messages.')
+        if (!silent) {
+          setConnectionsModal({ open: true, tab: 'telegram' })
+          showToast('Connect Telegram first to sync group messages.')
+        }
         return
       }
       if (!targetWs.geminiApiKey.trim()) {
-        setConnectionsModal({ open: true, tab: 'gemini' })
-        showToast('Add your Gemini API key first.')
+        if (!silent) {
+          setConnectionsModal({ open: true, tab: 'gemini' })
+          showToast('Add your Gemini API key first.')
+        }
         return
       }
       const enabledGroups = targetWs.groups.filter((g) => g.enabled)
       if (enabledGroups.length === 0) {
-        setConnectionsModal({ open: true, tab: 'groups' })
-        showToast('Select at least one Telegram group to monitor.')
+        if (!silent) {
+          setConnectionsModal({ open: true, tab: 'groups' })
+          showToast('Select at least one Telegram group to monitor.')
+        }
         return
       }
 
+      syncingRef.current = true
       setSyncing(true)
       try {
-        const openItems = targetWs.updates
-          .filter((u) => !u.dismissed_at && u.status !== 'done')
-          .map((u) => ({
-            id: u.id,
-            kind: u.kind,
-            subject: u.subject,
-            due_date: u.due_date,
-            due_time: u.due_time,
-            title: u.title,
-          }))
+        let currentWs = targetWs
+        let totalItems = 0
+        let groupsSynced = enabledGroups.length
 
-        const res = await fetch('/api/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            api_id: targetWs.telegram.apiId,
-            api_hash: targetWs.telegram.apiHash,
-            session_string: targetWs.telegram.sessionString,
-            gemini_api_key: targetWs.geminiApiKey.trim(),
-            groups: targetWs.groups.map((g) => ({
-              chat_id: g.chat_id,
-              title: g.title,
-              enabled: g.enabled,
-              last_msg_id: g.last_msg_id || 0,
-              last_batch_tail: g.last_batch_tail || [],
-            })),
-            open_items: openItems,
-            timezone: targetWs.timezone || 'Asia/Kolkata',
-          }),
-        })
+        for (let chunk = 0; chunk < MAX_BACKFILL_CHUNKS; chunk += 1) {
+          const openItems = currentWs.updates
+            .filter((u) => !u.dismissed_at && u.status !== 'done')
+            .map((u) => ({
+              id: u.id,
+              kind: u.kind,
+              subject: u.subject,
+              due_date: u.due_date,
+              due_time: u.due_time,
+              title: u.title,
+            }))
 
-        const data = await res.json().catch(() => ({}))
-        if (!res.ok) {
-          throw new Error(data.detail || data.message || 'Telegram sync failed')
+          const res = await fetch('/api/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              api_id: currentWs.telegram.apiId,
+              api_hash: currentWs.telegram.apiHash,
+              session_string: currentWs.telegram.sessionString,
+              gemini_api_key: currentWs.geminiApiKey.trim(),
+              groups: currentWs.groups.map((g) => ({
+                chat_id: g.chat_id,
+                title: g.title,
+                enabled: g.enabled,
+                last_msg_id: g.last_msg_id || 0,
+                backfill_done: Boolean(g.backfill_done),
+                backfill_min_id: g.backfill_min_id || 0,
+                last_batch_tail: g.last_batch_tail || [],
+              })),
+              open_items: openItems,
+              timezone: currentWs.timezone || 'Asia/Kolkata',
+            }),
+          })
+
+          const data = await res.json().catch(() => ({}))
+          if (!res.ok) {
+            throw new Error(data.detail || data.message || 'Telegram sync failed')
+          }
+
+          const syncRes = data as StatelessSyncResponse
+          currentWs = updateWorkspace((prev) => mergeSyncResponse(prev, syncRes))
+          totalItems += syncRes.items.length
+          groupsSynced = syncRes.groups_synced
+
+          if (!syncRes.needs_more_backfill) {
+            break
+          }
+          await new Promise((r) => window.setTimeout(r, 350))
         }
 
-        const syncRes = data as StatelessSyncResponse
-        updateWorkspace((prev) => mergeSyncResponse(prev, syncRes))
-        showToast(
-          `Synced ${syncRes.items.length} item(s) across ${syncRes.groups_synced} group(s).`
-        )
+        if (!silent) {
+          showToast(`Synced ${totalItems} item(s) across ${groupsSynced} group(s).`)
+        } else if (totalItems > 0) {
+          showToast(`Synced ${totalItems} new item(s) across ${groupsSynced} group(s).`)
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Sync failed'
         updateWorkspace((prev) => ({
@@ -333,13 +377,65 @@ export default function App() {
           lastError: msg,
           lastSyncStatus: 'Sync failed',
         }))
-        showToast(msg)
+        if (!silent) {
+          showToast(msg)
+        }
       } finally {
+        syncingRef.current = false
         setSyncing(false)
       }
     },
-    [workspace, updateWorkspace, showToast]
+    [updateWorkspace, showToast]
   )
+
+  const handleSyncNow = useCallback(
+    (overrideWorkspace?: LocalWorkspace) => runSync(overrideWorkspace, { silent: false }),
+    [runSync]
+  )
+
+  // Auto-sync once when opening the site (after cached items render), plus resume any incomplete 6-month backfill
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const ws = workspaceRef.current
+      if (!isWorkspaceSyncReady(ws) || syncingRef.current) return
+      const hasPendingBackfill = ws.groups.some((g) => g.enabled && !g.backfill_done)
+      const lastMs = ws.lastSyncedAt ? new Date(ws.lastSyncedAt).getTime() : 0
+      if (hasPendingBackfill || !lastMs || Date.now() - lastMs >= OPEN_SYNC_COOLDOWN_MS) {
+        void runSync(undefined, { silent: true })
+      }
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [runSync])
+
+  // Automated 30-minute sync while tab is pinned/open, plus immediate catch-up on wake / tab focus
+  useEffect(() => {
+    const checkAndSync = () => {
+      const ws = workspaceRef.current
+      if (!isWorkspaceSyncReady(ws) || syncingRef.current || connectionsModalOpenRef.current) {
+        return
+      }
+      const hasPendingBackfill = ws.groups.some((g) => g.enabled && !g.backfill_done)
+      const lastMs = ws.lastSyncedAt ? new Date(ws.lastSyncedAt).getTime() : 0
+      if (hasPendingBackfill || !lastMs || Date.now() - lastMs >= AUTO_SYNC_INTERVAL_MS) {
+        void runSync(undefined, { silent: true })
+      }
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkAndSync()
+      }
+    }
+
+    const intervalId = window.setInterval(checkAndSync, 60_000)
+    window.addEventListener('focus', checkAndSync)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.clearInterval(intervalId)
+      window.removeEventListener('focus', checkAndSync)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [runSync])
 
   const handleStatusChange = useCallback(
     (id: string, nextStatus: UpdateStatus) => {

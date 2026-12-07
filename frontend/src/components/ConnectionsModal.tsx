@@ -556,6 +556,8 @@ export function ConnectionsModal({
               chat_id: chatId,
               title: title || chatId,
               last_msg_id: 0,
+              backfill_done: false,
+              backfill_min_id: 0,
               enabled: true,
               last_synced_at: null,
               last_batch_tail: [],

@@ -509,11 +509,15 @@ export interface StatelessSyncResponse {
     string,
     {
       last_msg_id: number
+      backfill_done?: boolean
+      backfill_min_id?: number
       title: string
       last_batch_tail: Record<string, unknown>[]
     }
   >
   groups_synced: number
+  gemini_calls?: number
+  needs_more_backfill?: boolean
   last_synced_at: string
 }
 
@@ -654,6 +658,9 @@ export function mergeSyncResponse(ws: LocalWorkspace, syncRes: StatelessSyncResp
       ...g,
       title: cur.title || g.title,
       last_msg_id: Math.max(g.last_msg_id || 0, cur.last_msg_id || 0),
+      backfill_done: cur.backfill_done !== undefined ? Boolean(cur.backfill_done) : g.backfill_done,
+      backfill_min_id:
+        cur.backfill_min_id !== undefined ? cur.backfill_min_id : g.backfill_min_id,
       last_batch_tail: cur.last_batch_tail || g.last_batch_tail,
       last_synced_at: nowIso,
     }

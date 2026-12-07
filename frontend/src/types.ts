@@ -40,6 +40,8 @@ export interface MonitoredGroup {
   chat_id: string
   title: string
   last_msg_id: number
+  backfill_done?: boolean
+  backfill_min_id?: number
   enabled: boolean
   last_synced_at: string | null
   last_batch_tail?: Record<string, unknown>[]

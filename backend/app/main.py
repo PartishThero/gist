@@ -53,6 +53,8 @@ class SyncGroupInput(BaseModel):
     title: str = Field(default="")
     enabled: bool = True
     last_msg_id: int = 0
+    backfill_done: bool = False
+    backfill_min_id: int = 0
     last_batch_tail: list[dict[str, Any]] = Field(default_factory=list)
 
 
