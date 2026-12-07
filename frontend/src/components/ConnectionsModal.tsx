@@ -1,11 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
+  AlertCircle,
   Check,
+  CheckCircle2,
+  ExternalLink,
   Key,
   Loader2,
   MessageSquare,
   Plus,
   RefreshCw,
+  Search,
+  ShieldCheck,
   Trash2,
   Users,
   X,
@@ -27,6 +32,171 @@ interface ConnectionsModalProps {
   onSyncNow: (overrideWorkspace?: LocalWorkspace) => Promise<void>
 }
 
+type TabId = 'telegram' | 'gemini' | 'groups'
+
+/* ------------------------------------------------------------------ */
+/* Shared styling + tiny presentational helpers (same theme tokens)    */
+/* ------------------------------------------------------------------ */
+
+const inputCls =
+  'min-h-[42px] w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3.5 py-2 text-sm text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none transition focus:border-[var(--theme-accent)] focus:ring-2 focus:ring-[var(--theme-accent)]/20'
+
+const dangerBtnCls =
+  'inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--theme-danger-ink)] transition hover:bg-[var(--theme-danger-bg)] cursor-pointer'
+
+function Field({
+  label,
+  hint,
+  children,
+}: {
+  label: string
+  hint?: React.ReactNode
+  children: React.ReactNode
+}) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 block text-xs font-medium text-[var(--theme-ink-body)]">{label}</span>
+      {children}
+      {hint && <span className="mt-1.5 block text-xs text-[var(--theme-ink-subtle)]">{hint}</span>}
+    </label>
+  )
+}
+
+function HelpLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex items-center gap-1 text-xs font-medium text-[var(--theme-accent-mid)] underline-offset-2 hover:underline"
+    >
+      {children}
+      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+    </a>
+  )
+}
+
+function Banner({ kind, children }: { kind: 'error' | 'success'; children: React.ReactNode }) {
+  const isError = kind === 'error'
+  const Icon = isError ? AlertCircle : CheckCircle2
+  return (
+    <div
+      role={isError ? 'alert' : 'status'}
+      className={`flex items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
+        isError
+          ? 'bg-[var(--theme-danger-bg)] text-[var(--theme-danger-ink)]'
+          : 'bg-[var(--theme-badge-bg)] text-[var(--theme-accent-mid)]'
+      }`}
+    >
+      <Icon className="mt-px h-4 w-4 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 break-words">{children}</span>
+    </div>
+  )
+}
+
+function StatusCard({
+  icon,
+  connected,
+  title,
+  subtitle,
+  action,
+}: {
+  icon: React.ReactNode
+  connected: boolean
+  title: string
+  subtitle?: string
+  action?: React.ReactNode
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--theme-border-subtle)] bg-[var(--theme-surface-soft)] p-3.5">
+      <div
+        className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+          connected
+            ? 'bg-[var(--theme-accent)] text-[var(--theme-accent-ink)]'
+            : 'bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-subtle)] border border-[var(--theme-border)]'
+        }`}
+      >
+        {icon}
+        {connected && (
+          <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full border-2 border-[var(--theme-surface-soft)] bg-[var(--theme-accent-light)] text-[var(--theme-accent-ink)]">
+            <Check className="h-2.5 w-2.5" strokeWidth={3} />
+          </span>
+        )}
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-semibold text-[var(--theme-ink)]">{title}</p>
+        {subtitle && <p className="truncate text-xs text-[var(--theme-ink-subtle)]">{subtitle}</p>}
+      </div>
+      {action}
+    </div>
+  )
+}
+
+function Stepper({ step }: { step: 'idle' | 'awaiting_code' | 'awaiting_password' }) {
+  const steps = [
+    { id: 'idle', label: 'Credentials' },
+    { id: 'awaiting_code', label: 'Login code' },
+    { id: 'awaiting_password', label: '2FA' },
+  ]
+  const current = steps.findIndex((s) => s.id === step)
+  return (
+    <ol className="flex items-center gap-2" aria-label="Telegram sign-in progress">
+      {steps.map((s, i) => {
+        const done = i < current
+        const active = i === current
+        return (
+          <li key={s.id} className="flex flex-1 items-center gap-2 last:flex-none">
+            <span
+              aria-current={active ? 'step' : undefined}
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums transition ${
+                done || active
+                  ? 'bg-[var(--theme-accent)] text-[var(--theme-accent-ink)]'
+                  : 'border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-subtle)]'
+              }`}
+            >
+              {done ? <Check className="h-3 w-3" strokeWidth={3} /> : i + 1}
+            </span>
+            <span
+              className={`text-xs ${
+                active ? 'font-semibold text-[var(--theme-ink)]' : 'text-[var(--theme-ink-subtle)]'
+              }`}
+            >
+              {s.label}
+            </span>
+            {i < steps.length - 1 && (
+              <span
+                className={`h-px flex-1 ${
+                  done ? 'bg-[var(--theme-accent)]' : 'bg-[var(--theme-border-subtle)]'
+                }`}
+                aria-hidden="true"
+              />
+            )}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+function Checkbox({ checked }: { checked: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition ${
+        checked
+          ? 'border-[var(--theme-accent)] bg-[var(--theme-accent)] text-[var(--theme-accent-ink)]'
+          : 'border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)]'
+      }`}
+    >
+      {checked && <Check className="h-3 w-3" strokeWidth={3} />}
+    </span>
+  )
+}
+
+/* ------------------------------------------------------------------ */
+/* Component                                                           */
+/* ------------------------------------------------------------------ */
+
 export function ConnectionsModal({
   open,
   initialTab = 'telegram',
@@ -36,7 +206,7 @@ export function ConnectionsModal({
   onUpdateWorkspace,
   onSyncNow,
 }: ConnectionsModalProps) {
-  const [tab, setTab] = useState<'telegram' | 'gemini' | 'groups'>(initialTab)
+  const [tab, setTab] = useState<TabId>(initialTab)
 
   // Telegram credentials + OTP state
   const [apiId, setApiId] = useState('')
@@ -68,6 +238,7 @@ export function ConnectionsModal({
   const [groupsSaving, setGroupsSaving] = useState(false)
   const [groupsMsg, setGroupsMsg] = useState<string | null>(null)
   const [groupsErr, setGroupsErr] = useState<string | null>(null)
+  const [groupFilter, setGroupFilter] = useState('')
 
   const telegramConnected = Boolean(
     workspace.telegram.apiId && workspace.telegram.apiHash && workspace.telegram.sessionString
@@ -109,7 +280,29 @@ export function ConnectionsModal({
     return () => window.removeEventListener('keydown', handleEsc)
   }, [open, onClose])
 
+  const savedByChatId = useMemo(
+    () => new Map(workspace.groups.map((g) => [g.chat_id, g])),
+    [workspace.groups]
+  )
+  const dialogChatIds = useMemo(() => new Set(dialogs.map((d) => d.chat_id)), [dialogs])
+  const extraSelected = useMemo(
+    () => Array.from(selectedChats.entries()).filter(([chatId]) => !dialogChatIds.has(chatId)),
+    [selectedChats, dialogChatIds]
+  )
+  const filteredDialogs = useMemo(() => {
+    const q = groupFilter.trim().toLowerCase()
+    if (!q) return dialogs
+    return dialogs.filter(
+      (d) =>
+        d.title.toLowerCase().includes(q) ||
+        (d.username || '').toLowerCase().includes(q) ||
+        d.chat_id.toLowerCase().includes(q)
+    )
+  }, [dialogs, groupFilter])
+
   if (!open) return null
+
+  /* ---------------------------- handlers --------------------------- */
 
   async function handleStartTelegramLogin(e: React.FormEvent) {
     e.preventDefault()
@@ -141,7 +334,7 @@ export function ConnectionsModal({
       setTgStep('awaiting_code')
       setCode('')
       setPassword('')
-      setTgMsg('Verification code sent in your Telegram app. Enter it below.')
+      setTgMsg('Code sent to your Telegram app.')
     } catch (err) {
       setTgErr(err instanceof Error ? err.message : 'Failed to start Telegram login')
     } finally {
@@ -187,7 +380,7 @@ export function ConnectionsModal({
       if (data.status === 'password_required') {
         if (data.temp_session) setTempSession(data.temp_session)
         setTgStep('awaiting_password')
-        setTgMsg('Two-factor authentication is enabled. Enter your cloud password.')
+        setTgMsg('Two-step verification is on.')
         return
       }
 
@@ -214,7 +407,7 @@ export function ConnectionsModal({
       setTempSession('')
       setCode('')
       setPassword('')
-      setTgMsg(`Connected as ${displayName} (stored in your browser).`)
+      setTgMsg(`Connected as ${displayName}.`)
     } catch (err) {
       setTgErr(err instanceof Error ? err.message : 'Verification failed')
     } finally {
@@ -249,7 +442,7 @@ export function ConnectionsModal({
     }))
     setManualSessionString('')
     setShowManualSession(false)
-    setTgMsg(`Saved session for ${label} locally in your browser.`)
+    setTgMsg(`Saved ${label}.`)
   }
 
   function handleDisconnectTelegram() {
@@ -266,7 +459,7 @@ export function ConnectionsModal({
     setTgStep('idle')
     setPhoneCodeHash('')
     setTempSession('')
-    setTgMsg('Disconnected Telegram from this browser.')
+    setTgMsg('Disconnected.')
     setTgErr(null)
   }
 
@@ -284,7 +477,7 @@ export function ConnectionsModal({
       lastError: '',
     }))
     setGeminiKey('')
-    setGeminiMsg('Gemini API key saved locally in your browser.')
+    setGeminiMsg('Key saved.')
   }
 
   function handleClearGeminiKey() {
@@ -294,7 +487,7 @@ export function ConnectionsModal({
     }))
     setGeminiKey('')
     setGeminiErr(null)
-    setGeminiMsg('Cleared Gemini API key from this browser.')
+    setGeminiMsg('Key cleared.')
   }
 
   async function handleLoadDialogs() {
@@ -412,7 +605,7 @@ export function ConnectionsModal({
     setManualChatId('')
     setManualTitle('')
     setGroupsErr(null)
-    setGroupsMsg(`Added "${cleanTitle}". Click Save Groups to confirm.`)
+    setGroupsMsg(`Added “${cleanTitle}”.`)
   }
 
   function handleRemoveSavedGroup(chatId: string) {
@@ -427,11 +620,36 @@ export function ConnectionsModal({
     }))
   }
 
-  const savedByChatId = new Map(workspace.groups.map((g) => [g.chat_id, g]))
-  const dialogChatIds = new Set(dialogs.map((d) => d.chat_id))
-  const extraSelected = Array.from(selectedChats.entries()).filter(
-    ([chatId]) => !dialogChatIds.has(chatId)
-  )
+  /* ----------------------------- render ---------------------------- */
+
+  const tabs: { id: TabId; label: string; icon: React.ReactNode; badge?: React.ReactNode }[] = [
+    {
+      id: 'telegram',
+      label: 'Telegram',
+      icon: <MessageSquare className="h-4 w-4" />,
+      badge: telegramConnected ? (
+        <span className="h-1.5 w-1.5 rounded-full bg-[var(--theme-accent-light)]" aria-label="Connected" />
+      ) : null,
+    },
+    {
+      id: 'gemini',
+      label: 'Gemini API',
+      icon: <Key className="h-4 w-4" />,
+      badge: geminiConfigured ? (
+        <span className="h-1.5 w-1.5 rounded-full bg-[var(--theme-accent-light)]" aria-label="Configured" />
+      ) : null,
+    },
+    {
+      id: 'groups',
+      label: 'Groups',
+      icon: <Users className="h-4 w-4" />,
+      badge: (
+        <span className="rounded-full bg-[var(--theme-surface-tint)] px-1.5 py-px text-[11px] font-semibold tabular-nums text-[var(--theme-ink-body)]">
+          {selectedChats.size}
+        </span>
+      ),
+    },
+  ]
 
   return (
     <div
@@ -443,211 +661,184 @@ export function ConnectionsModal({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="flex max-h-[92dvh] sm:max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-[var(--theme-panel-border)] bg-[var(--theme-surface-overlay)] shadow-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0">
-        {/* Modal header */}
-        <div className="flex items-start justify-between border-b border-[var(--theme-border-subtle)] px-5 sm:px-6 py-4">
-          <div>
-            <h2 className="text-lg font-semibold text-[var(--theme-ink)]">Connections &amp; Sources</h2>
-            <p className="mt-0.5 text-xs text-[var(--theme-ink-subtle)]">
-              Saved directly in your browser. Your keys and Telegram session stay on this device.
-            </p>
+      <div className="flex h-[92dvh] sm:h-[640px] max-h-[92dvh] sm:max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-[var(--theme-panel-border)] bg-[var(--theme-surface-overlay)] shadow-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-4 px-5 pb-3 pt-5 sm:px-7 sm:pt-6">
+          <div className="min-w-0">
+            <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-[var(--theme-ink)]">
+              Connections &amp; Sources
+              <span
+                title="Keys and sessions are stored only in this browser"
+                aria-label="Keys and sessions are stored only in this browser"
+                className="text-[var(--theme-ink-subtle)]"
+              >
+                <ShieldCheck className="h-4 w-4" />
+              </span>
+            </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close connections"
-            className="rounded-xl p-1.5 ui-btn-ghost"
+            className="-mr-1.5 -mt-1 rounded-xl p-2 ui-btn-ghost"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Tabs */}
-        <div className="mobile-tabs-scroll flex gap-1.5 border-b border-[var(--theme-border-subtle)] bg-[var(--theme-surface-soft)] px-4 sm:px-6 py-2">
-          <button
-            type="button"
-            onClick={() => setTab('telegram')}
-            className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-              tab === 'telegram'
-                ? 'bg-[var(--theme-accent)] text-[var(--theme-accent-ink)] shadow-xs'
-                : 'text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint-hover)] hover:text-[var(--theme-ink)]'
-            }`}
-          >
-            <MessageSquare className="h-3.5 w-3.5" />
-            Telegram
-            {telegramConnected && (
-              <span className="h-1.5 w-1.5 rounded-full bg-[var(--theme-accent-light)]" aria-hidden="true" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('gemini')}
-            className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-              tab === 'gemini'
-                ? 'bg-[var(--theme-accent)] text-[var(--theme-accent-ink)] shadow-xs'
-                : 'text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint-hover)] hover:text-[var(--theme-ink)]'
-            }`}
-          >
-            <Key className="h-3.5 w-3.5" />
-            Gemini API
-            {geminiConfigured && (
-              <span className="h-1.5 w-1.5 rounded-full bg-[var(--theme-accent-light)]" aria-hidden="true" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('groups')}
-            className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-              tab === 'groups'
-                ? 'bg-[var(--theme-accent)] text-[var(--theme-accent-ink)] shadow-xs'
-                : 'text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint-hover)] hover:text-[var(--theme-ink)]'
-            }`}
-          >
-            <Users className="h-3.5 w-3.5" />
-            Groups ({selectedChats.size})
-          </button>
+        {/* Tabs (underline style) */}
+        <div
+          role="tablist"
+          className="mobile-tabs-scroll flex gap-1 border-b border-[var(--theme-border-subtle)] px-3 sm:px-5"
+        >
+          {tabs.map((t) => {
+            const active = tab === t.id
+            return (
+              <button
+                key={t.id}
+                role="tab"
+                aria-selected={active}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`relative shrink-0 inline-flex items-center gap-2 px-3 py-3 text-sm font-medium transition cursor-pointer ${
+                  active
+                    ? 'text-[var(--theme-ink)]'
+                    : 'text-[var(--theme-ink-subtle)] hover:text-[var(--theme-ink)]'
+                }`}
+              >
+                {t.icon}
+                {t.label}
+                {t.badge}
+                {active && (
+                  <span
+                    className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-[var(--theme-accent)]"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            )
+          })}
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5">
+        <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-7 sm:py-6">
+          {/* ------------------------- TELEGRAM ------------------------- */}
           {tab === 'telegram' && (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--theme-surface-soft)] px-4 py-3">
-                <div>
-                  <p className="text-sm font-medium text-[var(--theme-ink)]">
-                    {telegramConnected
-                      ? `Connected as ${workspace.telegram.displayName || 'Telegram User'}`
-                      : 'Telegram not connected'}
-                  </p>
-                  <p className="text-xs text-[var(--theme-ink-subtle)]">
-                    {telegramConnected
-                      ? `Phone: ${workspace.telegram.phoneHint || 'Session saved in browser'}`
-                      : 'Sign in with your my.telegram.org API ID & API Hash to read your groups.'}
-                  </p>
-                </div>
-                {telegramConnected && (
-                  <button
-                    type="button"
-                    onClick={handleDisconnectTelegram}
-                    className="rounded-lg bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--theme-danger-ink)] transition hover:bg-[var(--theme-danger-bg)] cursor-pointer"
-                  >
-                    Disconnect Telegram
-                  </button>
-                )}
-              </div>
+              <StatusCard
+                connected={telegramConnected}
+                icon={<MessageSquare className="h-5 w-5" />}
+                title={
+                  telegramConnected
+                    ? `Connected as ${workspace.telegram.displayName || 'Telegram User'}`
+                    : 'Connect Telegram'
+                }
+                subtitle={
+                  telegramConnected
+                    ? workspace.telegram.phoneHint || 'Session saved'
+                    : undefined
+                }
+                action={
+                  telegramConnected && (
+                    <button type="button" onClick={handleDisconnectTelegram} className={dangerBtnCls}>
+                      Disconnect
+                    </button>
+                  )
+                }
+              />
 
-              {tgErr && (
-                <div className="rounded-xl bg-[var(--theme-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--theme-danger-ink)]">
-                  {tgErr}
-                </div>
-              )}
-              {tgMsg && (
-                <div className="rounded-xl bg-[var(--theme-badge-bg)] px-3.5 py-2.5 text-xs text-[var(--theme-accent-mid)]">
-                  {tgMsg}
-                </div>
-              )}
+              {tgErr && <Banner kind="error">{tgErr}</Banner>}
+              {tgMsg && <Banner kind="success">{tgMsg}</Banner>}
+
+              {!telegramConnected && <Stepper step={tgStep} />}
 
               {tgStep === 'idle' ? (
-                <form onSubmit={handleStartTelegramLogin} className="space-y-3">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-[var(--theme-ink-body)]">
-                        Telegram API ID
-                      </label>
+                <form onSubmit={handleStartTelegramLogin} className="space-y-3.5">
+                  <div className="grid gap-3.5 sm:grid-cols-2">
+                    <Field label="Telegram API ID">
                       <input
                         type="text"
                         inputMode="numeric"
                         value={apiId}
                         onChange={(e) => setApiId(e.target.value)}
                         placeholder="e.g. 12345678"
-                        className="min-h-[38px] w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 text-sm text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
+                        className={inputCls}
                       />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-[var(--theme-ink-body)]">
-                        Telegram API Hash
-                      </label>
+                    </Field>
+                    <Field label="Telegram API Hash">
                       <input
                         type="password"
                         value={apiHash}
                         onChange={(e) => setApiHash(e.target.value)}
                         placeholder="32-char hex string"
-                        className="min-h-[38px] w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 text-sm text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
+                        className={inputCls}
                       />
-                    </div>
+                    </Field>
                   </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-[var(--theme-ink-body)]">
-                      Phone Number (with country code)
-                    </label>
+                  <Field label="Phone number (with country code)">
                     <input
                       type="tel"
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="+91 98765 43210"
-                      className="w-full rounded-xl border border-[var(--theme-border)] px-3 py-2 text-sm text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent)]"
+                      className={inputCls}
                     />
-                    <p className="mt-1 text-xs text-[var(--theme-ink-subtle)]">
-                      Get API ID &amp; Hash free at my.telegram.org &rarr; API development tools.
-                    </p>
-                  </div>
+                  </Field>
+                  <HelpLink href="https://my.telegram.org/apps">Where do I find my API ID &amp; Hash?</HelpLink>
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
                       type="submit"
                       disabled={tgBusy}
-                      className="inline-flex min-h-[38px] items-center gap-2 rounded-xl px-4 py-2 text-xs ui-btn-primary"
+                      className="inline-flex min-h-[40px] items-center gap-2 rounded-xl px-5 py-2 text-xs ui-btn-primary"
                     >
                       {tgBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      Send Telegram Code
+                      Send Telegram code
                     </button>
                     <button
                       type="button"
                       onClick={() => setShowManualSession((prev) => !prev)}
-                      className="min-h-[38px] rounded-xl px-3 py-2 text-xs font-medium ui-btn-tonal"
+                      aria-expanded={showManualSession}
+                      className="min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-medium ui-btn-tonal"
                     >
-                      {showManualSession ? 'Hide StringSession paste' : 'Paste StringSession manually'}
+                      {showManualSession ? 'Hide session string' : 'Use a session string'}
                     </button>
                   </div>
                 </form>
               ) : (
-                <form onSubmit={handleVerifyTelegramLogin} className="space-y-3">
+                <form onSubmit={handleVerifyTelegramLogin} className="space-y-3.5">
                   {tgStep === 'awaiting_code' ? (
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-[var(--theme-ink-body)]">
-                        Telegram Login Code
-                      </label>
+                    <Field label="Telegram login code">
                       <input
                         type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
                         value={code}
                         onChange={(e) => setCode(e.target.value)}
                         placeholder="12345"
                         autoFocus
-                        className="min-h-[38px] w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 text-sm text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
+                        className={`${inputCls} text-center font-mono text-lg tracking-[0.35em]`}
                       />
-                    </div>
+                    </Field>
                   ) : (
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-[var(--theme-ink-body)]">
-                        Telegram 2FA Cloud Password
-                      </label>
+                    <Field label="Telegram 2FA cloud password">
                       <input
                         type="password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Enter 2FA password"
                         autoFocus
-                        className="min-h-[38px] w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 text-sm text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
+                        className={inputCls}
                       />
-                    </div>
+                    </Field>
                   )}
                   <div className="flex items-center gap-2">
                     <button
                       type="submit"
                       disabled={tgBusy}
-                      className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-[var(--theme-accent)] px-4 py-2 text-xs font-semibold text-[var(--theme-accent-ink)] transition hover:bg-[var(--theme-accent-hover)] disabled:opacity-50"
+                      className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[var(--theme-accent)] px-5 py-2 text-xs font-semibold text-[var(--theme-accent-ink)] transition hover:bg-[var(--theme-accent-hover)] disabled:opacity-50"
                     >
                       {tgBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      {tgStep === 'awaiting_password' ? 'Verify 2FA Password' : 'Verify Code'}
+                      {tgStep === 'awaiting_password' ? 'Verify 2FA password' : 'Verify code'}
                     </button>
                     <button
                       type="button"
@@ -655,7 +846,7 @@ export function ConnectionsModal({
                         setTgStep('idle')
                         setTgErr(null)
                       }}
-                      className="rounded-xl border border-[var(--theme-border)] px-3 py-2 text-xs font-medium text-[var(--theme-ink-body)] hover:bg-[var(--theme-surface-tint)]"
+                      className="min-h-[40px] rounded-xl border border-[var(--theme-border)] px-4 py-2 text-xs font-medium text-[var(--theme-ink-body)] transition hover:bg-[var(--theme-surface-tint)]"
                     >
                       Back
                     </button>
@@ -666,140 +857,129 @@ export function ConnectionsModal({
               {showManualSession && tgStep === 'idle' && (
                 <form
                   onSubmit={handleSaveManualSession}
-                  className="space-y-2.5 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] p-4"
+                  className="space-y-3 rounded-2xl border border-dashed border-[var(--theme-border-strong)] bg-[var(--theme-surface-soft)] p-4"
                 >
-                  <p className="text-xs font-semibold text-[var(--theme-ink)]">
-                    Paste Existing Telethon StringSession
-                  </p>
+                  <p className="text-sm font-semibold text-[var(--theme-ink)]">Telethon session string</p>
                   <input
                     type="text"
                     value={manualDisplayName}
                     onChange={(e) => setManualDisplayName(e.target.value)}
                     placeholder="Display name (optional)"
-                    className="min-h-[38px] w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 text-xs text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
+                    className={inputCls}
                   />
                   <textarea
                     rows={3}
                     value={manualSessionString}
                     onChange={(e) => setManualSessionString(e.target.value)}
-                    placeholder="Paste your Telethon StringSession..."
-                    className="w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2 font-mono text-xs text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
+                    placeholder="Paste session string"
+                    className={`${inputCls} resize-none font-mono text-xs`}
                   />
                   <button
                     type="submit"
-                    className="min-h-[36px] rounded-xl bg-[var(--theme-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--theme-accent-ink)] hover:bg-[var(--theme-accent-hover)]"
+                    className="min-h-[38px] rounded-xl bg-[var(--theme-accent)] px-4 py-1.5 text-xs font-semibold text-[var(--theme-accent-ink)] transition hover:bg-[var(--theme-accent-hover)]"
                   >
-                    Save Session
+                    Save session
                   </button>
                 </form>
               )}
             </div>
           )}
 
+          {/* --------------------------- GEMINI -------------------------- */}
           {tab === 'gemini' && (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--theme-surface-soft)] px-4 py-3">
-                <div>
-                  <p className="text-sm font-medium text-[var(--theme-ink)]">
-                    {geminiConfigured ? 'Gemini API Key Configured' : 'Gemini API Key Missing'}
-                  </p>
-                  <p className="text-xs text-[var(--theme-ink-subtle)]">
-                    {geminiConfigured
-                      ? `Stored in browser: ${statusInfo?.gemini_key_hint || maskSecret(workspace.geminiApiKey)}`
-                      : 'Used only when extracting deadlines and events from your chats.'}
-                  </p>
-                </div>
-                {geminiConfigured && (
-                  <button
-                    type="button"
-                    onClick={handleClearGeminiKey}
-                    className="rounded-lg bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--theme-danger-ink)] transition hover:bg-[var(--theme-danger-bg)] cursor-pointer"
-                  >
-                    Clear Key
-                  </button>
-                )}
-              </div>
+              <StatusCard
+                connected={geminiConfigured}
+                icon={<Key className="h-5 w-5" />}
+                title={geminiConfigured ? 'Gemini key saved' : 'Add your Gemini key'}
+                subtitle={
+                  geminiConfigured
+                    ? statusInfo?.gemini_key_hint || maskSecret(workspace.geminiApiKey)
+                    : undefined
+                }
+                action={
+                  geminiConfigured && (
+                    <button type="button" onClick={handleClearGeminiKey} className={dangerBtnCls}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Clear key
+                    </button>
+                  )
+                }
+              />
 
-              {geminiErr && (
-                <div className="rounded-xl bg-[var(--theme-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--theme-danger-ink)]">
-                  {geminiErr}
-                </div>
-              )}
-              {geminiMsg && (
-                <div className="rounded-xl bg-[var(--theme-badge-bg)] px-3.5 py-2.5 text-xs text-[var(--theme-accent-mid)]">
-                  {geminiMsg}
-                </div>
-              )}
+              {geminiErr && <Banner kind="error">{geminiErr}</Banner>}
+              {geminiMsg && <Banner kind="success">{geminiMsg}</Banner>}
 
-              <form onSubmit={handleSaveGeminiKey} className="space-y-3">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--theme-ink-body)]">
-                    Gemini API Key
-                  </label>
+              <form onSubmit={handleSaveGeminiKey} className="space-y-3.5">
+                <Field label={geminiConfigured ? 'Replace key' : 'Gemini API key'}>
                   <input
                     type="password"
                     value={geminiKey}
                     onChange={(e) => setGeminiKey(e.target.value)}
                     placeholder="AIzaSy..."
-                    className="w-full rounded-xl border border-[var(--theme-border)] px-3 py-2 text-sm text-[var(--theme-ink)] outline-none focus:border-[var(--theme-accent)]"
+                    className={inputCls}
                   />
-                  <p className="mt-1 text-xs text-[var(--theme-ink-subtle)]">
-                    Create a free key in Google AI Studio (aistudio.google.com/app/apikey).
-                  </p>
-                </div>
+                </Field>
+                <HelpLink href="https://aistudio.google.com/app/apikey">Get a free key</HelpLink>
                 <button
                   type="submit"
-                  className="min-h-[38px] rounded-xl bg-[var(--theme-accent)] px-4 py-2 text-xs font-semibold text-[var(--theme-accent-ink)] transition hover:bg-[var(--theme-accent-hover)]"
+                  className="block min-h-[40px] rounded-xl bg-[var(--theme-accent)] px-5 py-2 text-xs font-semibold text-[var(--theme-accent-ink)] transition hover:bg-[var(--theme-accent-hover)]"
                 >
-                  Save Gemini Key
+                  Save Gemini key
                 </button>
               </form>
             </div>
           )}
 
+          {/* --------------------------- GROUPS -------------------------- */}
           {tab === 'groups' && (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-sm font-medium text-[var(--theme-ink)]">
-                    Select Telegram Groups to Track
-                  </p>
-                  <p className="text-xs text-[var(--theme-ink-subtle)]">
-                    Fetch your group list from Telegram or add a group ID / @username manually.
-                  </p>
-                </div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm font-semibold text-[var(--theme-ink)]">Groups to track</p>
                 <button
                   type="button"
                   onClick={handleLoadDialogs}
                   disabled={dialogsLoading}
-                  className="ui-control ui-btn-tonal inline-flex items-center gap-1.5 px-3"
+                  className="ui-control ui-btn-tonal inline-flex items-center gap-1.5 px-3.5"
                 >
                   {dialogsLoading ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <RefreshCw className="h-3.5 w-3.5" />
                   )}
-                  Load My Groups
+                  {dialogs.length ? 'Reload' : 'Load my groups'}
                 </button>
               </div>
 
-              {groupsErr && (
-                <div className="rounded-xl bg-[var(--theme-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--theme-danger-ink)]">
-                  {groupsErr}
-                </div>
-              )}
-              {groupsMsg && (
-                <div className="rounded-xl bg-[var(--theme-badge-bg)] px-3.5 py-2.5 text-xs text-[var(--theme-accent-mid)]">
-                  {groupsMsg}
+              {groupsErr && <Banner kind="error">{groupsErr}</Banner>}
+              {groupsMsg && <Banner kind="success">{groupsMsg}</Banner>}
+
+              {dialogs.length > 6 && (
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--theme-ink-subtle)]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={groupFilter}
+                    onChange={(e) => setGroupFilter(e.target.value)}
+                    placeholder="Filter groups"
+                    aria-label="Filter groups"
+                    className={`${inputCls} pl-10`}
+                  />
                 </div>
               )}
 
-              {/* Loaded Telegram dialogs + selected manual groups */}
-              <div className="max-h-60 space-y-1.5 overflow-y-auto rounded-xl bg-[var(--theme-surface-soft)] p-2.5">
+              {/* List */}
+              <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-2xl border border-[var(--theme-border-subtle)] bg-[var(--theme-surface-soft)] p-2">
                 {dialogs.length === 0 && extraSelected.length === 0 ? (
-                  <p className="px-2 py-4 text-center text-xs text-[var(--theme-ink-subtle)]">
-                    Click &ldquo;Load My Groups&rdquo; after connecting Telegram, or add a group below.
-                  </p>
+                  <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] text-[var(--theme-ink-subtle)]">
+                      <Users className="h-5 w-5" />
+                    </span>
+                    <p className="text-sm font-medium text-[var(--theme-ink)]">No groups yet</p>
+                  </div>
                 ) : (
                   <>
                     {extraSelected.map(([chatId, title]) => {
@@ -807,18 +987,17 @@ export function ConnectionsModal({
                       return (
                         <div
                           key={chatId}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-2"
+                          className="flex items-center justify-between gap-2 rounded-xl border border-[var(--theme-accent)] bg-[var(--theme-surface-elevated)] px-3 py-2.5"
                         >
                           <button
                             type="button"
                             onClick={() => toggleChat(chatId, title)}
-                            className="flex flex-1 items-center gap-2.5 text-left"
+                            aria-pressed
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
                           >
-                            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-[var(--theme-accent)] bg-[var(--theme-accent)] text-[var(--theme-accent-ink)]">
-                              <Check className="h-3 w-3" />
-                            </span>
+                            <Checkbox checked />
                             <div className="min-w-0">
-                              <p className="truncate text-xs font-semibold text-[var(--theme-ink)]">
+                              <p className="truncate text-sm font-semibold text-[var(--theme-ink)]">
                                 {title}
                               </p>
                               <p className="truncate font-mono text-[11px] text-[var(--theme-ink-subtle)]">
@@ -832,39 +1011,32 @@ export function ConnectionsModal({
                             onClick={() => handleRemoveSavedGroup(chatId)}
                             title="Remove group"
                             aria-label={`Remove group ${title}`}
-                            className="rounded p-1 text-[var(--theme-ink-muted)] hover:bg-[var(--theme-danger-bg)] hover:text-[var(--theme-danger-ink)]"
+                            className="rounded-lg p-1.5 text-[var(--theme-ink-muted)] transition hover:bg-[var(--theme-danger-bg)] hover:text-[var(--theme-danger-ink)] cursor-pointer"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-4 w-4" />
                           </button>
                         </div>
                       )
                     })}
 
-                    {dialogs.map((d) => {
+                    {filteredDialogs.map((d) => {
                       const checked = selectedChats.has(d.chat_id)
                       return (
                         <button
                           key={d.chat_id}
                           type="button"
+                          aria-pressed={checked}
                           onClick={() => toggleChat(d.chat_id, d.title)}
-                          className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition ${
+                          className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition cursor-pointer ${
                             checked
                               ? 'border-[var(--theme-accent)] bg-[var(--theme-surface-elevated)] shadow-xs'
-                              : 'border-[var(--theme-border)] bg-[var(--theme-surface-elevated-muted)] hover:bg-[var(--theme-surface-elevated)]'
+                              : 'border-transparent bg-transparent hover:border-[var(--theme-border)] hover:bg-[var(--theme-surface-elevated)]'
                           }`}
                         >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <span
-                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                                checked
-                                  ? 'border-[var(--theme-accent)] bg-[var(--theme-accent)] text-[var(--theme-accent-ink)]'
-                                  : 'border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)]'
-                              }`}
-                            >
-                              {checked && <Check className="h-3 w-3" />}
-                            </span>
+                          <div className="flex min-w-0 items-center gap-3">
+                            <Checkbox checked={checked} />
                             <div className="min-w-0">
-                              <p className="truncate text-xs font-semibold text-[var(--theme-ink)]">
+                              <p className="truncate text-sm font-semibold text-[var(--theme-ink)]">
                                 {d.title}
                               </p>
                               <p className="truncate text-[11px] text-[var(--theme-ink-subtle)]">
@@ -885,59 +1057,77 @@ export function ConnectionsModal({
                         </button>
                       )
                     })}
+
+                    {dialogs.length > 0 && filteredDialogs.length === 0 && (
+                      <p className="px-2 py-6 text-center text-xs text-[var(--theme-ink-subtle)]">
+                        No groups match “{groupFilter}”.
+                      </p>
+                    )}
                   </>
                 )}
               </div>
 
-              {/* Manual group entry */}
-              <form
-                onSubmit={handleAddManualGroup}
-                className="flex flex-col gap-2 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-soft)] p-3 sm:flex-row"
-              >
-                <input
-                  type="text"
-                  value={manualChatId}
-                  onChange={(e) => setManualChatId(e.target.value)}
-                  placeholder="@group_username or -1001234567890"
-                  className="min-h-[38px] flex-1 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-xs text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
-                />
-                <input
-                  type="text"
-                  value={manualTitle}
-                  onChange={(e) => setManualTitle(e.target.value)}
-                  placeholder="Label (optional)"
-                  className="min-h-[38px] sm:w-40 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-xs text-[var(--theme-ink)] placeholder:text-[var(--theme-ink-subtle)] outline-none focus:border-[var(--theme-accent)]"
-                />
-                <button
-                  type="submit"
-                  className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-3 py-1.5 text-xs font-semibold text-[var(--theme-ink)] hover:bg-[var(--theme-surface-tint)]"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add
-                </button>
+              {/* Manual add */}
+              <form onSubmit={handleAddManualGroup}>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    value={manualChatId}
+                    onChange={(e) => setManualChatId(e.target.value)}
+                    placeholder="@group_username or -1001234567890"
+                    aria-label="Group ID or username"
+                    className={`${inputCls} flex-1`}
+                  />
+                  <input
+                    type="text"
+                    value={manualTitle}
+                    onChange={(e) => setManualTitle(e.target.value)}
+                    placeholder="Label (optional)"
+                    aria-label="Group label"
+                    className={`${inputCls} sm:w-40`}
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--theme-border-strong)] bg-[var(--theme-surface-elevated)] px-4 py-2 text-xs font-semibold text-[var(--theme-ink)] transition hover:bg-[var(--theme-surface-tint)] cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add
+                  </button>
+                </div>
               </form>
-
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={groupsSaving}
-                  onClick={() => void handleSaveGroups(false)}
-                  className="ui-control ui-btn-tonal px-4"
-                >
-                  Save Groups
-                </button>
-                <button
-                  type="button"
-                  disabled={groupsSaving}
-                  onClick={() => void handleSaveGroups(true)}
-                  className="min-h-[38px] rounded-xl px-4 py-2 text-xs ui-btn-primary"
-                >
-                  Save &amp; Sync Now
-                </button>
-              </div>
             </div>
           )}
         </div>
+
+        {/* Sticky footer for Groups actions */}
+        {tab === 'groups' && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--theme-border-subtle)] bg-[var(--theme-surface-soft)] px-5 py-3.5 sm:px-7">
+            <p className="text-xs text-[var(--theme-ink-subtle)]">
+              <span className="font-semibold tabular-nums text-[var(--theme-ink)]">
+                {selectedChats.size}
+              </span>{' '}
+              selected
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={groupsSaving}
+                onClick={() => void handleSaveGroups(false)}
+                className="ui-control ui-btn-tonal px-4"
+              >
+                Save groups
+              </button>
+              <button
+                type="button"
+                disabled={groupsSaving}
+                onClick={() => void handleSaveGroups(true)}
+                className="min-h-[38px] rounded-xl px-4 py-2 text-xs ui-btn-primary"
+              >
+                Save &amp; sync now
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )
