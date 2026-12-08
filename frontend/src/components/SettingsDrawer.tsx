@@ -15,19 +15,63 @@ import type { LocalWorkspace } from '../lib/localStore'
 
 export type ThemeId =
   | 'default'
+  | 'moss-light'
+  | 'moss-night'
   | 'teal-parchment'
-  | 'midnight-indigo'
-  | 'botanical-plum'
+  | 'teal-night'
   | 'olive-vanilla'
+  | 'vanilla-dusk'
   | 'cloudy-oxide'
+  | 'oxide-night'
+  | 'indigo-dawn'
+  | 'midnight-indigo'
+  | 'botanical-light'
+  | 'botanical-plum'
+  | 'sandstone'
+  | 'sandstone-night'
+  | 'rose-quartz'
+  | 'rosewood-night'
+  | 'lavender-mist'
+  | 'lavender-night'
+  | 'sea-glass'
+  | 'sea-glass-night'
+  | 'graphite'
 
+// Order: default first, then each theme followed by its dark version.
 const THEME_OPTIONS: { id: ThemeId; name: string; swatches: [string, string, string] }[] = [
-  { id: 'default', name: 'Olive Moss (Default)', swatches: ['#354C2B', '#A4B17B', '#E6EAD0'] },
+  { id: 'default', name: 'System Default (Auto)', swatches: ['#354C2B', '#A4B17B', '#E6EAD0'] },
+
+  { id: 'moss-light', name: 'Moss Light', swatches: ['#354C2B', '#A4B17B', '#E6EAD0'] },
+  { id: 'moss-night', name: 'Moss Night', swatches: ['#4E653D', '#283921', '#111A0E'] },
+
   { id: 'teal-parchment', name: 'Stormy Teal & Parchment', swatches: ['#16697A', '#489FB5', '#EDE7E3'] },
-  { id: 'midnight-indigo', name: 'Midnight Indigo & Gold', swatches: ['#35369C', '#3F2548', '#C8C793'] },
-  { id: 'botanical-plum', name: 'Botanical Plum & Lime', swatches: ['#B6C648', '#543A55', '#260729'] },
+  { id: 'teal-night', name: 'Teal Night', swatches: ['#15697D', '#25434E', '#0D1B20'] },
+
   { id: 'olive-vanilla', name: 'Olive Drab & Vanilla', swatches: ['#505143', '#878568', '#D5CCAB'] },
+  { id: 'vanilla-dusk', name: 'Vanilla Dusk', swatches: ['#5F5B49', '#D5CCAB', '#1E1D17'] },
+
   { id: 'cloudy-oxide', name: 'Cloudy Valley & Red Oxide', swatches: ['#5E1C23', '#849AAD', '#B1C7D4'] },
+  { id: 'oxide-night', name: 'Oxide Night', swatches: ['#8E2F3A', '#3D2327', '#181112'] },
+
+  { id: 'indigo-dawn', name: 'Indigo Dawn', swatches: ['#35369C', '#7C679E', '#EFEFF7'] },
+  { id: 'midnight-indigo', name: 'Midnight Indigo & Gold', swatches: ['#35369C', '#3F2548', '#C8C793'] },
+
+  { id: 'botanical-light', name: 'Botanical Light', swatches: ['#543A55', '#B6C648', '#F4F1F5'] },
+  { id: 'botanical-plum', name: 'Botanical Plum & Lime', swatches: ['#B6C648', '#543A55', '#260729'] },
+
+  { id: 'sandstone', name: 'Sandstone', swatches: ['#9A4A2B', '#D99B72', '#F5ECE4'] },
+  { id: 'sandstone-night', name: 'Sandstone Night', swatches: ['#A8512F', '#3F2921', '#1A1310'] },
+
+  { id: 'rose-quartz', name: 'Rose Quartz', swatches: ['#8E3B5A', '#C989A1', '#F7EDF1'] },
+  { id: 'rosewood-night', name: 'Rosewood Night', swatches: ['#A04466', '#3D222D', '#191014'] },
+
+  { id: 'lavender-mist', name: 'Lavender Mist', swatches: ['#5B3FA0', '#9E8AD4', '#F1EEF8'] },
+  { id: 'lavender-night', name: 'Lavender Night', swatches: ['#6B4FC0', '#2E2646', '#13101C'] },
+
+  { id: 'sea-glass', name: 'Sea Glass', swatches: ['#1F6B54', '#66B098', '#E9F4F0'] },
+  { id: 'sea-glass-night', name: 'Sea Glass Night', swatches: ['#1A6F59', '#1F3B34', '#0D1A17'] },
+
+  { id: 'graphite', name: 'Graphite', swatches: ['#46638A', '#2B323C', '#14171C'] },
 ]
 
 interface SettingsDrawerProps {
@@ -293,7 +337,7 @@ export function SettingsDrawer({
                     <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--theme-ink-body)]">
                       Color Theme
                     </label>
-                    <div className="grid grid-cols-1 gap-1.5">
+                    <div className="grid max-h-56 grid-cols-1 gap-1.5 overflow-y-auto pr-1">
                       {THEME_OPTIONS.map((t) => {
                         const active = theme === t.id
                         return (
