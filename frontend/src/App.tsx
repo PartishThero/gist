@@ -195,6 +195,8 @@ export default function App() {
   const searchRef = useRef<HTMLInputElement | null>(null)
   const toastTimerRef = useRef<number | null>(null)
   const syncingRef = useRef(false)
+  const backoffUntilRef = useRef(0)
+  const consecutiveFailuresRef = useRef(0)
   const connectionsModalOpenRef = useRef(connectionsModal.open)
   connectionsModalOpenRef.current = connectionsModal.open
 
@@ -278,8 +280,14 @@ export default function App() {
   const runSync = useCallback(
     async (overrideWorkspace?: LocalWorkspace, opts?: { silent?: boolean }) => {
       if (syncingRef.current) return
-      const targetWs = overrideWorkspace || workspaceRef.current
       const silent = Boolean(opts?.silent)
+      if (silent && Date.now() < backoffUntilRef.current) {
+        return
+      }
+      if (!silent) {
+        backoffUntilRef.current = 0
+      }
+      const targetWs = overrideWorkspace || workspaceRef.current
 
       if (
         !targetWs.telegram.apiId ||
@@ -352,10 +360,14 @@ export default function App() {
 
           const data = await res.json().catch(() => ({}))
           if (!res.ok) {
-            throw new Error(data.detail || data.message || 'Telegram sync failed')
+            const err = new Error(data.detail || data.message || `Telegram sync failed (${res.status})`)
+            ;(err as Error & { status?: number }).status = res.status
+            throw err
           }
 
           const syncRes = data as StatelessSyncResponse
+          consecutiveFailuresRef.current = 0
+          backoffUntilRef.current = 0
           currentWs = updateWorkspace((prev) => mergeSyncResponse(prev, syncRes))
           totalItems += syncRes.items.length
           groupsSynced = syncRes.groups_synced
@@ -363,7 +375,7 @@ export default function App() {
           if (!syncRes.needs_more_backfill) {
             break
           }
-          await new Promise((r) => window.setTimeout(r, 1200))
+          await new Promise((r) => window.setTimeout(r, 4000))
         }
 
         if (!silent) {
@@ -372,13 +384,21 @@ export default function App() {
           showToast(`Synced ${totalItems} new item(s) across ${groupsSynced} group(s).`)
         }
       } catch (err) {
+        const status = (err as Error & { status?: number }).status
         const msg = err instanceof Error ? err.message : 'Sync failed'
+        const isRateLimit = status === 429 || msg.toLowerCase().includes('rate limit')
+        consecutiveFailuresRef.current += 1
+        const backoffMs = isRateLimit
+          ? 15 * 60 * 1000
+          : Math.min(30, 2 ** Math.min(4, consecutiveFailuresRef.current)) * 60 * 1000
+        backoffUntilRef.current = Date.now() + backoffMs
+
         updateWorkspace((prev) => ({
           ...prev,
           lastError: msg,
-          lastSyncStatus: 'Sync failed',
+          lastSyncStatus: isRateLimit ? 'Rate limit pause' : 'Sync failed',
         }))
-        if (!silent) {
+        if (!silent || isRateLimit) {
           showToast(msg)
         }
       } finally {
@@ -398,7 +418,7 @@ export default function App() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const ws = workspaceRef.current
-      if (!isWorkspaceSyncReady(ws) || syncingRef.current) return
+      if (!isWorkspaceSyncReady(ws) || syncingRef.current || Date.now() < backoffUntilRef.current) return
       const hasPendingBackfill = ws.groups.some((g) => g.enabled && !g.backfill_done)
       const lastMs = ws.lastSyncedAt ? new Date(ws.lastSyncedAt).getTime() : 0
       if (hasPendingBackfill || !lastMs || Date.now() - lastMs >= OPEN_SYNC_COOLDOWN_MS) {
@@ -412,7 +432,12 @@ export default function App() {
   useEffect(() => {
     const checkAndSync = () => {
       const ws = workspaceRef.current
-      if (!isWorkspaceSyncReady(ws) || syncingRef.current || connectionsModalOpenRef.current) {
+      if (
+        !isWorkspaceSyncReady(ws) ||
+        syncingRef.current ||
+        connectionsModalOpenRef.current ||
+        Date.now() < backoffUntilRef.current
+      ) {
         return
       }
       const hasPendingBackfill = ws.groups.some((g) => g.enabled && !g.backfill_done)

@@ -33,6 +33,10 @@ class InvalidGeminiKeyError(RuntimeError):
     """Raised when Gemini rejects the caller's API key permanently."""
 
 
+class GeminiRateLimitError(RuntimeError):
+    """Raised when Gemini hits free-tier RPM/RPD quota limits."""
+
+
 class ExtractedUpdate(BaseModel):
     section: Literal["academic", "events", "lost_found"] = Field(
         description="academic = classes, labs, juries/vivas, exams, deadlines, PDFs/notes, forms, prof notices. "
@@ -321,10 +325,9 @@ async def extract_updates_from_batch(
     models_to_try: list[str] = []
     for candidate in [
         settings.gemini_model,
-        "gemini-flash-latest",
         settings.gemini_fallback_model,
+        "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
-        "gemini-flash-lite-latest",
     ]:
         if candidate and candidate not in models_to_try:
             models_to_try.append(candidate)
@@ -332,6 +335,7 @@ async def extract_updates_from_batch(
     last_error: Exception | None = None
     result: BatchExtractionResult | None = None
     used_model = settings.gemini_model
+    saw_rate_limit = False
 
     for model_name in models_to_try:
         for attempt in range(2):
@@ -352,15 +356,24 @@ async def extract_updates_from_batch(
                     ) from exc
                 last_error = exc
                 err_str = str(exc).lower()
-                transient_markers = (
-                    "429", "503", "502", "504", "500",
-                    "quota", "resource_exhausted", "unavailable",
-                    "high demand", "overloaded", "try again later",
+                is_rate_limit = any(m in err_str for m in ("429", "quota", "resource_exhausted", "too many requests"))
+                is_not_found = "404" in err_str or "not found" in err_str
+                is_transient = any(
+                    m in err_str for m in ("503", "502", "504", "500", "unavailable", "high demand", "overloaded", "try again later")
                 )
-                if any(marker in err_str for marker in transient_markers):
+
+                if is_rate_limit:
+                    saw_rate_limit = True
+                    logger.warning("Gemini 429 rate-limit on %s (attempt %d)", model_name, attempt + 1)
+                    # Don't burn another call retrying the same rate-limited model; move cleanly to fallback
+                    break
+                if is_not_found:
+                    logger.warning("Gemini model %s unavailable (404), trying next model", model_name)
+                    break
+                if is_transient:
                     logger.warning("Gemini transient error on %s (attempt %d): %s", model_name, attempt + 1, type(exc).__name__)
                     if attempt == 0:
-                        await asyncio.sleep(2.5)
+                        await asyncio.sleep(2.0)
                         continue
                     break
                 raise
@@ -368,6 +381,10 @@ async def extract_updates_from_batch(
             break
 
     if result is None:
+        if saw_rate_limit:
+            raise GeminiRateLimitError(
+                "Gemini free-tier rate limit reached (429). Sync paused briefly — try again in a few minutes."
+            )
         raise RuntimeError(f"Gemini extraction failed: {type(last_error).__name__ if last_error else 'UnknownError'}")
 
     normalized = normalize_extracted_updates(result, messages, group_id=settings.telegram_group_id)

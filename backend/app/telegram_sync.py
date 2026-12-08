@@ -31,7 +31,7 @@ from .prefilter import RawMessage, is_noise_message
 logger = logging.getLogger(__name__)
 
 BACKFILL_DAYS = 183  # ~6 months
-BACKFILL_CHUNK_LIMIT = 60
+BACKFILL_CHUNK_LIMIT = 45
 
 
 @asynccontextmanager
@@ -418,8 +418,8 @@ async def sync_stateless_groups(
                 timezone=tz,
             )
 
-            # Use <=18 signals per Gemini call for sharper recall on dense college announcements
-            batch_size = min(18, max(5, group_settings.batch_max_messages))
+            # Keep 1-2 Gemini calls per chunk (<= 22 signals) so each Vercel request finishes quickly
+            batch_size = min(22, max(5, group_settings.batch_max_messages))
             prev_overlap = list(overlap_tail) if backfill_done else []
             # Never pass newer open_items into backward backfill chunks (prevents old msgs overwriting newer ones)
             if backfill_done:

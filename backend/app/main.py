@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .config import PROJECT_ROOT, Settings, get_settings
-from .gemini_extractor import InvalidGeminiKeyError
+from .gemini_extractor import GeminiRateLimitError, InvalidGeminiKeyError
 from .telegram_sync import (
     list_telegram_dialogs,
     start_telegram_login,
@@ -161,6 +161,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
                 base_settings=settings,
                 timezone_name=payload.timezone,
             )
+        except GeminiRateLimitError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
         except InvalidGeminiKeyError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except RuntimeError as exc:
