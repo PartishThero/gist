@@ -13,9 +13,28 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
 import type { LocalWorkspace } from '../lib/localStore'
 
+export type ThemeId =
+  | 'default'
+  | 'teal-parchment'
+  | 'midnight-indigo'
+  | 'botanical-plum'
+  | 'olive-vanilla'
+  | 'cloudy-oxide'
+
+const THEME_OPTIONS: { id: ThemeId; name: string; swatches: [string, string, string] }[] = [
+  { id: 'default', name: 'Olive Moss (Default)', swatches: ['#354C2B', '#A4B17B', '#E6EAD0'] },
+  { id: 'teal-parchment', name: 'Stormy Teal & Parchment', swatches: ['#16697A', '#489FB5', '#EDE7E3'] },
+  { id: 'midnight-indigo', name: 'Midnight Indigo & Gold', swatches: ['#35369C', '#3F2548', '#C8C793'] },
+  { id: 'botanical-plum', name: 'Botanical Plum & Lime', swatches: ['#B6C648', '#543A55', '#260729'] },
+  { id: 'olive-vanilla', name: 'Olive Drab & Vanilla', swatches: ['#505143', '#878568', '#D5CCAB'] },
+  { id: 'cloudy-oxide', name: 'Cloudy Valley & Red Oxide', swatches: ['#5E1C23', '#849AAD', '#B1C7D4'] },
+]
+
 interface SettingsDrawerProps {
   open: boolean
   workspace: LocalWorkspace
+  theme: ThemeId
+  onChangeTheme: (theme: ThemeId) => void
   analogClockEnabled: boolean
   onToggleAnalogClock: () => void
   onChangeTimezone: (tz: string) => void
@@ -106,6 +125,8 @@ function ConnectionRow({
 export function SettingsDrawer({
   open,
   workspace,
+  theme,
+  onChangeTheme,
   analogClockEnabled,
   onToggleAnalogClock,
   onChangeTimezone,
@@ -268,6 +289,37 @@ export function SettingsDrawer({
               <section className="space-y-2">
                 <SectionTitle>Display</SectionTitle>
                 <div className="space-y-3 rounded-2xl border border-[var(--theme-border-subtle)] bg-[var(--theme-surface-soft)] p-3.5">
+                  <div>
+                    <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--theme-ink-body)]">
+                      Color Theme
+                    </label>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {THEME_OPTIONS.map((t) => {
+                        const active = theme === t.id
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => onChangeTheme(t.id)}
+                            data-active={active}
+                            className="flex items-center justify-between rounded-xl px-3 py-2 text-left text-[12.5px] font-medium ui-btn-tonal"
+                          >
+                            <span>{t.name}</span>
+                            <span className="flex items-center gap-1 shrink-0" aria-hidden="true">
+                              {t.swatches.map((hex) => (
+                                <span
+                                  key={hex}
+                                  className="h-3.5 w-3.5 rounded-full border border-black/15"
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
                   <div>
                     <label
                       htmlFor="settings-timezone-select"

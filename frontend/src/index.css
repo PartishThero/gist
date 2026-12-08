@@ -165,6 +165,310 @@
 }
 
 /* ==========================================================================
+   CUSTOM THEMES (Edit any --theme-* variable below to customize)
+   ========================================================================== */
+
+/* 1. Stormy Teal & Parchment (#16697A, #489FB5, #82C0CC, #EDE7E3) */
+:root[data-theme="teal-parchment"] {
+  --theme-accent: #16697A;
+  --theme-accent-hover: #1D7E92;
+  --theme-accent-ink: #FFFFFF;
+  --theme-accent-mid: #16697A;
+  --theme-accent-bright: #489FB5;
+  --theme-accent-light: #82C0CC;
+  --theme-accent-ring: rgba(22, 105, 122, 0.55);
+  --theme-accent-glow: rgba(72, 159, 181, 0.22);
+  --theme-backdrop-scrim: rgba(16, 48, 56, 0.38);
+
+  --theme-ink: #10323B;
+  --theme-ink-strong: #164450;
+  --theme-ink-body: #1E5462;
+  --theme-ink-muted: #3A6B78;
+  --theme-ink-subtle: #487885;
+  --theme-ink-faint: #7FA5B0;
+
+  --theme-bg-glow: #F7F4F1;
+  --theme-bg-start: #EDE7E3;
+  --theme-bg-mid: #DCE7EA;
+  --theme-bg-end: #C2DCE2;
+  --theme-shell-bg: rgba(237, 231, 227, 0.72);
+  --theme-panel-bg: rgba(252, 250, 248, 0.92);
+  --theme-panel-solid: #FCFAF8;
+  --theme-panel-border: rgba(72, 159, 181, 0.32);
+  --theme-card-bg: rgba(255, 254, 252, 0.96);
+  --theme-card-border: rgba(130, 192, 204, 0.45);
+
+  --theme-surface-elevated: #FFFFFF;
+  --theme-surface-elevated-muted: rgba(255, 255, 255, 0.75);
+  --theme-surface-overlay: rgba(252, 250, 248, 0.98);
+  --theme-surface-soft: #F2EEEC;
+  --theme-surface-tint: #E2EEF1;
+  --theme-surface-tint-hover: #D0E5EA;
+  --theme-chip-active-bg: #C8E2E8;
+  --theme-badge-bg: #E4F1F4;
+  --theme-badge-border: #82C0CC;
+  --theme-done-surface: #EFECE9;
+  --theme-done-border: #D9D5D0;
+  --theme-hatch-bg: #E9F2F4;
+  --theme-hatch-line: rgba(22, 105, 122, 0.06);
+
+  --theme-today-bg: #DCEEF2;
+  --theme-today-border: #82C0CC;
+  --theme-today-ink: #134F5C;
+  --theme-border: #C4DCE2;
+  --theme-border-strong: #82C0CC;
+  --theme-border-subtle: #E2DCD7;
+  --theme-scroll-thumb: #82C0CC;
+  --theme-scroll-hover: #489FB5;
+}
+
+/* 2. Midnight Indigo & Gold (#24201A, #3F2548, #35369C, #7C679E, #C8C793) */
+:root[data-theme="midnight-indigo"] {
+  --theme-accent: #35369C;
+  --theme-accent-hover: #4647B8;
+  --theme-accent-ink: #F5F4EC;
+  --theme-accent-mid: #C8C793;
+  --theme-accent-bright: #9D8CC0;
+  --theme-accent-light: #C8C793;
+  --theme-accent-ring: rgba(200, 199, 147, 0.6);
+  --theme-accent-glow: rgba(124, 103, 158, 0.28);
+  --theme-backdrop-scrim: rgba(16, 13, 12, 0.72);
+
+  --theme-ink: #F3F2E8;
+  --theme-ink-strong: #E4E2D0;
+  --theme-ink-body: #D2CFE0;
+  --theme-ink-muted: #B6ABC9;
+  --theme-ink-subtle: #A398B8;
+  --theme-ink-faint: #6D6282;
+
+  --theme-bg-glow: #3F2548;
+  --theme-bg-start: #24201A;
+  --theme-bg-mid: #2C2133;
+  --theme-bg-end: #1E1922;
+  --theme-shell-bg: rgba(36, 32, 26, 0.85);
+  --theme-panel-bg: rgba(48, 34, 56, 0.90);
+  --theme-panel-solid: #302238;
+  --theme-panel-border: rgba(124, 103, 158, 0.34);
+  --theme-card-bg: rgba(58, 38, 68, 0.92);
+  --theme-card-border: rgba(124, 103, 158, 0.30);
+
+  --theme-surface-elevated: #3E2A4A;
+  --theme-surface-elevated-muted: rgba(52, 34, 62, 0.75);
+  --theme-surface-overlay: rgba(45, 31, 53, 0.98);
+  --theme-surface-soft: #2E2136;
+  --theme-surface-tint: #433154;
+  --theme-surface-tint-hover: #503B66;
+  --theme-chip-active-bg: #4B407A;
+  --theme-badge-bg: #392E59;
+  --theme-badge-border: #7C679E;
+  --theme-done-surface: #281E2E;
+  --theme-done-border: #3E2F47;
+  --theme-hatch-bg: #3B2B4B;
+  --theme-hatch-line: rgba(200, 199, 147, 0.08);
+
+  --theme-today-bg: #39376B;
+  --theme-today-border: #7C679E;
+  --theme-today-ink: #E8E6CE;
+  --theme-warning-bg: #3B2320;
+  --theme-warning-bg-hover: #4B2C28;
+  --theme-warning-border: #9E5948;
+  --theme-warning-accent: #E2875A;
+  --theme-warning-ink: #F6C6A8;
+  --theme-danger-bg: #3B1A20;
+  --theme-danger-border: #87323F;
+  --theme-danger-ink: #FECACA;
+
+  --theme-border: #534066;
+  --theme-border-strong: #7C679E;
+  --theme-border-subtle: #413150;
+  --theme-shadow-color: rgba(0, 0, 0, 0.42);
+  --theme-shadow-soft: rgba(0, 0, 0, 0.25);
+  --theme-row-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.28);
+  --theme-row-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 16px rgba(0, 0, 0, 0.38);
+  --theme-panel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 4px 14px rgba(0, 0, 0, 0.35), 0 18px 40px rgba(0, 0, 0, 0.4);
+  --theme-drawer-shadow: -16px 0 48px rgba(0, 0, 0, 0.58), 0 0 1px rgba(124, 103, 158, 0.3);
+  --theme-scroll-thumb: #7C679E;
+  --theme-scroll-hover: #C8C793;
+}
+
+/* 3. Botanical Plum & Lime (#DFE6B0, #A091A3, #B6C648, #543A55, #260729) */
+:root[data-theme="botanical-plum"] {
+  --theme-accent: #B6C648;
+  --theme-accent-hover: #C5D458;
+  --theme-accent-ink: #1D2208;
+  --theme-accent-mid: #DFE6B0;
+  --theme-accent-bright: #B6C648;
+  --theme-accent-light: #DFE6B0;
+  --theme-accent-ring: rgba(182, 198, 72, 0.65);
+  --theme-accent-glow: rgba(182, 198, 72, 0.24);
+  --theme-backdrop-scrim: rgba(20, 4, 22, 0.72);
+
+  --theme-ink: #F2F4E3;
+  --theme-ink-strong: #DFE6B0;
+  --theme-ink-body: #DCD4DE;
+  --theme-ink-muted: #B9ACBC;
+  --theme-ink-subtle: #A091A3;
+  --theme-ink-faint: #756278;
+
+  --theme-bg-glow: #543A55;
+  --theme-bg-start: #260729;
+  --theme-bg-mid: #321235;
+  --theme-bg-end: #1C051E;
+  --theme-shell-bg: rgba(38, 7, 41, 0.85);
+  --theme-panel-bg: rgba(54, 26, 57, 0.90);
+  --theme-panel-solid: #361A39;
+  --theme-panel-border: rgba(160, 145, 163, 0.30);
+  --theme-card-bg: rgba(68, 38, 70, 0.92);
+  --theme-card-border: rgba(160, 145, 163, 0.28);
+
+  --theme-surface-elevated: #4E3150;
+  --theme-surface-elevated-muted: rgba(64, 38, 66, 0.75);
+  --theme-surface-overlay: rgba(52, 26, 54, 0.98);
+  --theme-surface-soft: #3D1F40;
+  --theme-surface-tint: #543A55;
+  --theme-surface-tint-hover: #634664;
+  --theme-chip-active-bg: #634964;
+  --theme-badge-bg: #473640;
+  --theme-badge-border: #B6C648;
+  --theme-done-surface: #321934;
+  --theme-done-border: #4A2B4C;
+  --theme-hatch-bg: #4B334D;
+  --theme-hatch-line: rgba(223, 230, 176, 0.08);
+
+  --theme-today-bg: #474B27;
+  --theme-today-border: #B6C648;
+  --theme-today-ink: #DFE6B0;
+  --theme-warning-bg: #3D2022;
+  --theme-warning-bg-hover: #4F292B;
+  --theme-warning-border: #A85A4B;
+  --theme-warning-accent: #E2875A;
+  --theme-warning-ink: #F6C6A8;
+  --theme-danger-bg: #3D1720;
+  --theme-danger-border: #8A3042;
+  --theme-danger-ink: #FECACA;
+
+  --theme-border: #634865;
+  --theme-border-strong: #A091A3;
+  --theme-border-subtle: #4A304C;
+  --theme-shadow-color: rgba(0, 0, 0, 0.45);
+  --theme-shadow-soft: rgba(0, 0, 0, 0.25);
+  --theme-row-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --theme-row-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 16px rgba(0, 0, 0, 0.4);
+  --theme-panel-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 4px 14px rgba(0, 0, 0, 0.36), 0 18px 40px rgba(0, 0, 0, 0.42);
+  --theme-drawer-shadow: -16px 0 48px rgba(0, 0, 0, 0.6), 0 0 1px rgba(160, 145, 163, 0.3);
+  --theme-scroll-thumb: #A091A3;
+  --theme-scroll-hover: #B6C648;
+}
+
+/* 4. Olive Drab & Vanilla (#6A6352, #D5CCAB, #A3A289, #878568, #505143) */
+:root[data-theme="olive-vanilla"] {
+  --theme-accent: #505143;
+  --theme-accent-hover: #6A6352;
+  --theme-accent-ink: #F7F4EA;
+  --theme-accent-mid: #505143;
+  --theme-accent-bright: #878568;
+  --theme-accent-light: #A3A289;
+  --theme-accent-ring: rgba(80, 81, 67, 0.55);
+  --theme-accent-glow: rgba(135, 133, 104, 0.24);
+  --theme-backdrop-scrim: rgba(45, 44, 36, 0.42);
+
+  --theme-ink: #2C2C24;
+  --theme-ink-strong: #3E3E33;
+  --theme-ink-body: #505143;
+  --theme-ink-muted: #5C5748;
+  --theme-ink-subtle: #6A6352;
+  --theme-ink-faint: #8F8D78;
+
+  --theme-bg-glow: #E6DFC8;
+  --theme-bg-start: #D5CCAB;
+  --theme-bg-mid: #C5BE9F;
+  --theme-bg-end: #A3A289;
+  --theme-shell-bg: rgba(213, 204, 171, 0.72);
+  --theme-panel-bg: rgba(246, 243, 232, 0.92);
+  --theme-panel-solid: #F6F3E8;
+  --theme-panel-border: rgba(135, 133, 104, 0.40);
+  --theme-card-bg: rgba(252, 250, 243, 0.96);
+  --theme-card-border: rgba(163, 162, 137, 0.45);
+
+  --theme-surface-elevated: #FCFBF7;
+  --theme-surface-elevated-muted: rgba(252, 251, 247, 0.76);
+  --theme-surface-overlay: rgba(250, 248, 240, 0.98);
+  --theme-surface-soft: #EBE5D1;
+  --theme-surface-tint: #DFD8BE;
+  --theme-surface-tint-hover: #D3CAA8;
+  --theme-chip-active-bg: #CFC6A4;
+  --theme-badge-bg: #E6E0C8;
+  --theme-badge-border: #878568;
+  --theme-done-surface: #E9E4D2;
+  --theme-done-border: #CFC8B2;
+  --theme-hatch-bg: #E7E2CE;
+  --theme-hatch-line: rgba(80, 81, 67, 0.06);
+
+  --theme-today-bg: #DFD8BE;
+  --theme-today-border: #878568;
+  --theme-today-ink: #3E3E33;
+  --theme-border: #C5BE9F;
+  --theme-border-strong: #878568;
+  --theme-border-subtle: #DCD5BC;
+  --theme-scroll-thumb: #A3A289;
+  --theme-scroll-hover: #6A6352;
+}
+
+/* 5. Cloudy Valley & Red Oxide (#B1C7D4, #849AAD, #A1947F, #605246, #5E1C23) */
+:root[data-theme="cloudy-oxide"] {
+  --theme-accent: #5E1C23;
+  --theme-accent-hover: #78252E;
+  --theme-accent-ink: #FAF6F6;
+  --theme-accent-mid: #5E1C23;
+  --theme-accent-bright: #849AAD;
+  --theme-accent-light: #A1947F;
+  --theme-accent-ring: rgba(94, 28, 35, 0.50);
+  --theme-accent-glow: rgba(94, 28, 35, 0.18);
+  --theme-backdrop-scrim: rgba(40, 46, 52, 0.42);
+
+  --theme-ink: #2C2722;
+  --theme-ink-strong: #423931;
+  --theme-ink-body: #52473D;
+  --theme-ink-muted: #605246;
+  --theme-ink-subtle: #6E6155;
+  --theme-ink-faint: #849AAD;
+
+  --theme-bg-glow: #D4E1E9;
+  --theme-bg-start: #B1C7D4;
+  --theme-bg-mid: #9DB4C4;
+  --theme-bg-end: #849AAD;
+  --theme-shell-bg: rgba(177, 199, 212, 0.72);
+  --theme-panel-bg: rgba(247, 249, 250, 0.92);
+  --theme-panel-solid: #F7F9FA;
+  --theme-panel-border: rgba(132, 154, 173, 0.42);
+  --theme-card-bg: rgba(252, 253, 254, 0.96);
+  --theme-card-border: rgba(132, 154, 173, 0.42);
+
+  --theme-surface-elevated: #FFFFFF;
+  --theme-surface-elevated-muted: rgba(255, 255, 255, 0.76);
+  --theme-surface-overlay: rgba(249, 250, 251, 0.98);
+  --theme-surface-soft: #E9EFF3;
+  --theme-surface-tint: #DCE5EB;
+  --theme-surface-tint-hover: #CEDAE3;
+  --theme-chip-active-bg: #CAD7E1;
+  --theme-badge-bg: #F3E6E7;
+  --theme-badge-border: #A85D65;
+  --theme-done-surface: #E7ECEF;
+  --theme-done-border: #CBD5DC;
+  --theme-hatch-bg: #E5ECF0;
+  --theme-hatch-line: rgba(96, 82, 70, 0.06);
+
+  --theme-today-bg: #DCE6ED;
+  --theme-today-border: #849AAD;
+  --theme-today-ink: #3B4954;
+  --theme-border: #C3D2DC;
+  --theme-border-strong: #849AAD;
+  --theme-border-subtle: #DCE5EB;
+  --theme-scroll-thumb: #849AAD;
+  --theme-scroll-hover: #605246;
+}
+
+/* ==========================================================================
    Base Document Rules (Layered cleanly so utility classes remain predictable)
    ========================================================================== */
 @layer base {

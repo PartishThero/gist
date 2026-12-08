@@ -26,7 +26,7 @@ import { AnimatedRow, CountUp } from './components/AnimatedPrimitives'
 import { ConnectionsModal } from './components/ConnectionsModal'
 import { FilterBar, type FilterState } from './components/FilterBar'
 import { MiniCalendarCard } from './components/MiniCalendarCard'
-import { SettingsDrawer } from './components/SettingsDrawer'
+import { SettingsDrawer, type ThemeId } from './components/SettingsDrawer'
 import { TodaySummaryCard } from './components/TodaySummaryCard'
 import { type EditFieldsPayload, UpdateRow } from './components/UpdateRow'
 import {
@@ -160,6 +160,26 @@ export default function App() {
   const workspaceRef = useRef<LocalWorkspace>(workspace)
   workspaceRef.current = workspace
   const [section, setSection] = useState<SectionKey>('all')
+  const [theme, setTheme] = useState<ThemeId>(() => {
+    try {
+      return (localStorage.getItem('gist_theme') as ThemeId) || 'default'
+    } catch {
+      return 'default'
+    }
+  })
+
+  useEffect(() => {
+    if (theme === 'default') {
+      document.documentElement.removeAttribute('data-theme')
+    } else {
+      document.documentElement.setAttribute('data-theme', theme)
+    }
+    try {
+      localStorage.setItem('gist_theme', theme)
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [theme])
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS)
   const [analogClockEnabled, setAnalogClockEnabled] = useState(() =>
     loadBoolPref('gist_analog_clock', true)
@@ -1386,6 +1406,8 @@ export default function App() {
       <SettingsDrawer
         open={settingsOpen}
         workspace={workspace}
+        theme={theme}
+        onChangeTheme={setTheme}
         analogClockEnabled={analogClockEnabled}
         onToggleAnalogClock={handleToggleAnalogClock}
         onChangeTimezone={(tz) => updateWorkspace((prev) => ({ ...prev, timezone: tz }))}
