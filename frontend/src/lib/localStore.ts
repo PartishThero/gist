@@ -707,3 +707,78 @@ export function mergeSyncResponse(ws: LocalWorkspace, syncRes: StatelessSyncResp
     lastSyncStatus: `Synced ${syncRes.items.length} item(s) across ${syncRes.groups_synced} group(s)`,
   }
 }
+
+export function importWorkspaceBackup(
+  currentWs: LocalWorkspace,
+  rawJson: string
+): { workspace: LocalWorkspace; itemCount: number; groupCount: number } {
+  let parsed: Record<string, unknown>
+  try {
+    parsed = JSON.parse(rawJson) as Record<string, unknown>
+  } catch {
+    throw new Error('Selected file is not valid JSON.')
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Invalid Gist backup format.')
+  }
+  if (!Array.isArray(parsed.updates) || !Array.isArray(parsed.groups)) {
+    throw new Error('This file is missing Gist groups or updates.')
+  }
+
+  const sanitizedGroups: MonitoredGroup[] = parsed.groups
+    .filter((g): g is Record<string, unknown> => Boolean(g && typeof g === 'object'))
+    .map((g) => {
+      const chatId = String(g.chat_id || g.id || '').trim()
+      return {
+        id: String(g.id || chatId),
+        chat_id: chatId,
+        title: String(g.title || chatId),
+        last_msg_id: Number(g.last_msg_id || 0) || 0,
+        backfill_done: Boolean(g.backfill_done),
+        backfill_min_id: Number(g.backfill_min_id || 0) || 0,
+        enabled: g.enabled !== false,
+        last_synced_at: typeof g.last_synced_at === 'string' ? g.last_synced_at : null,
+        last_batch_tail: Array.isArray(g.last_batch_tail)
+          ? (g.last_batch_tail as Record<string, unknown>[])
+          : [],
+        item_count: Number(g.item_count || 0) || 0,
+      }
+    })
+    .filter((g) => g.chat_id.length > 0)
+
+  const sanitizedUpdates: PulseUpdate[] = parsed.updates
+    .filter((u): u is Record<string, unknown> => Boolean(u && typeof u === 'object' && u.title))
+    .map((u) => ({
+      ...(u as unknown as PulseUpdate),
+      id: String(u.id || makeId()),
+      history: Array.isArray(u.history) ? (u.history as PulseUpdate['history']) : [],
+      source_msg_ids: Array.isArray(u.source_msg_ids) ? (u.source_msg_ids as number[]) : [],
+    }))
+
+  const importedLastSyncedAt =
+    typeof parsed.lastSyncedAt === 'string' && parsed.lastSyncedAt
+      ? parsed.lastSyncedAt
+      : typeof parsed.exported_at === 'string' && parsed.exported_at
+        ? parsed.exported_at
+        : currentWs.lastSyncedAt
+
+  const nextWorkspace: LocalWorkspace = {
+    ...currentWs,
+    timezone:
+      typeof parsed.timezone === 'string' && parsed.timezone.trim()
+        ? parsed.timezone.trim()
+        : currentWs.timezone,
+    groups: sanitizedGroups,
+    updates: sanitizedUpdates,
+    lastSyncedAt: importedLastSyncedAt,
+    lastError: '',
+    lastSyncStatus: `Imported ${sanitizedUpdates.length} item(s)`,
+  }
+
+  return {
+    workspace: nextWorkspace,
+    itemCount: sanitizedUpdates.length,
+    groupCount: sanitizedGroups.filter((g) => g.enabled).length,
+  }
+}

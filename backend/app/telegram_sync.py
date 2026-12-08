@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from telethon import TelegramClient
 from telethon.errors import (
@@ -32,6 +32,21 @@ logger = logging.getLogger(__name__)
 
 BACKFILL_DAYS = 183  # ~6 months
 BACKFILL_CHUNK_LIMIT = 45
+FORWARD_FETCH_LIMIT = 150
+BURST_SETTLE_SECONDS = 45
+MAX_GEMINI_CALLS_PER_FORWARD_SYNC = 1
+
+
+def _parse_iso_dt(value: str) -> datetime | None:
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt.astimezone(UTC)
+    except ValueError:
+        return None
 
 
 @asynccontextmanager
@@ -251,6 +266,7 @@ async def sync_stateless_groups(
     open_items: list[dict[str, Any]],
     base_settings: Settings,
     timezone_name: str | None = None,
+    mode: Literal["auto", "manual"] = "manual",
 ) -> dict[str, Any]:
     """Fetch new Telegram messages for provided groups, extract updates via Gemini, return results."""
     enabled_groups = [g for g in groups if g.get("enabled", True) and str(g.get("chat_id", "")).strip()]
@@ -315,9 +331,16 @@ async def sync_stateless_groups(
                     needs_more_backfill = True
                     continue
                 ran_backfill_chunk = True
+            elif gemini_calls >= MAX_GEMINI_CALLS_PER_FORWARD_SYNC:
+                # Pace forward catch-ups (e.g. after 8-9h idle) across spaced HTTP requests to protect Gemini RPM
+                needs_more_backfill = True
+                continue
 
             target = _resolve_target_entity(chat_id)
-            entity = await client.get_entity(target)
+            try:
+                entity = await client.get_entity(target)
+            except FloodWaitError as exc:
+                raise RuntimeError(f"Telegram rate limit hit — retry after {exc.seconds}s.") from exc
             if not group_title or group_title == chat_id:
                 group_title = getattr(entity, "title", None) or getattr(entity, "username", None) or chat_id
 
@@ -326,7 +349,8 @@ async def sync_stateless_groups(
             if backfill_done:
                 if last_msg_id > 0:
                     fetch_kwargs["min_id"] = last_msg_id
-                fetch_kwargs["limit"] = 200
+                    fetch_kwargs["reverse"] = True
+                fetch_kwargs["limit"] = FORWARD_FETCH_LIMIT
             else:
                 fetch_kwargs["limit"] = BACKFILL_CHUNK_LIMIT
                 if backfill_min_id > 0:
@@ -337,57 +361,60 @@ async def sync_stateless_groups(
             lowest_seen_id = 0
             highest_seen_id = last_msg_id
 
-            async for msg in client.iter_messages(entity, **fetch_kwargs):
-                iterated_count += 1
-                msg_id_int = int(msg.id)
-                lowest_seen_id = msg_id_int if lowest_seen_id == 0 else min(lowest_seen_id, msg_id_int)
-                highest_seen_id = max(highest_seen_id, msg_id_int)
+            try:
+                async for msg in client.iter_messages(entity, **fetch_kwargs):
+                    iterated_count += 1
+                    msg_id_int = int(msg.id)
+                    lowest_seen_id = msg_id_int if lowest_seen_id == 0 else min(lowest_seen_id, msg_id_int)
+                    highest_seen_id = max(highest_seen_id, msg_id_int)
 
-                msg_dt = msg.date.astimezone(UTC) if msg.date else None
-                if not backfill_done and msg_dt and msg_dt < cutoff_dt:
-                    reached_cutoff = True
-                    break
+                    msg_dt = msg.date.astimezone(UTC) if msg.date else None
+                    if not backfill_done and msg_dt and msg_dt < cutoff_dt:
+                        reached_cutoff = True
+                        break
 
-                if isinstance(msg, MessageService):
-                    continue
-                if backfill_done and last_msg_id > 0 and msg_id_int <= last_msg_id:
-                    continue
+                    if isinstance(msg, MessageService):
+                        continue
+                    if backfill_done and last_msg_id > 0 and msg_id_int <= last_msg_id:
+                        continue
 
-                sid_key = getattr(msg, "sender_id", None)
-                if sid_key is not None and int(sid_key) in sender_cache:
-                    s_name, s_user, s_role = sender_cache[int(sid_key)]
-                else:
-                    sender = getattr(msg, "sender", None)
-                    if sender is None:
-                        try:
-                            sender = await msg.get_sender()
-                        except Exception:
-                            sender = None
-                    s_name, s_user, s_role = _resolve_sender_info(sender, base_settings.vip_senders)
-                    fwd = getattr(msg, "fwd_from", None)
-                    if s_name == "Group Member" and fwd and getattr(fwd, "post_author", None):
-                        s_name = str(fwd.post_author)
-                    if sid_key is not None:
-                        sender_cache[int(sid_key)] = (s_name, s_user, s_role)
+                    sid_key = getattr(msg, "sender_id", None)
+                    if sid_key is not None and int(sid_key) in sender_cache:
+                        s_name, s_user, s_role = sender_cache[int(sid_key)]
+                    else:
+                        sender = getattr(msg, "sender", None)
+                        if sender is None:
+                            try:
+                                sender = await msg.get_sender()
+                            except Exception:
+                                sender = None
+                        s_name, s_user, s_role = _resolve_sender_info(sender, base_settings.vip_senders)
+                        fwd = getattr(msg, "fwd_from", None)
+                        if s_name == "Group Member" and fwd and getattr(fwd, "post_author", None):
+                            s_name = str(fwd.post_author)
+                        if sid_key is not None:
+                            sender_cache[int(sid_key)] = (s_name, s_user, s_role)
 
-                att_name, att_type = _extract_attachment_info(msg)
-                ts_iso = msg_dt.isoformat() if msg_dt else ""
-                reply_to = getattr(getattr(msg, "reply_to", None), "reply_to_msg_id", None)
-                raw_msgs.append(
-                    RawMessage(
-                        msg_id=msg_id_int,
-                        sender_name=s_name,
-                        sender_username=s_user,
-                        sender_role=s_role,
-                        text=msg.message or "",
-                        timestamp_iso=ts_iso,
-                        reply_to_msg_id=reply_to,
-                        attachment_name=att_name,
-                        attachment_type=att_type,
-                        reaction_count=_count_reactions(msg),
-                        is_service=False,
+                    att_name, att_type = _extract_attachment_info(msg)
+                    ts_iso = msg_dt.isoformat() if msg_dt else ""
+                    reply_to = getattr(getattr(msg, "reply_to", None), "reply_to_msg_id", None)
+                    raw_msgs.append(
+                        RawMessage(
+                            msg_id=msg_id_int,
+                            sender_name=s_name,
+                            sender_username=s_user,
+                            sender_role=s_role,
+                            text=msg.message or "",
+                            timestamp_iso=ts_iso,
+                            reply_to_msg_id=reply_to,
+                            attachment_name=att_name,
+                            attachment_type=att_type,
+                            reaction_count=_count_reactions(msg),
+                            is_service=False,
+                        )
                     )
-                )
+            except FloodWaitError as exc:
+                raise RuntimeError(f"Telegram rate limit hit — retry after {exc.seconds}s.") from exc
 
             if not backfill_done and not reached_cutoff and iterated_count < BACKFILL_CHUNK_LIMIT:
                 reached_cutoff = True
@@ -397,6 +424,8 @@ async def sync_stateless_groups(
             next_backfill_done = True if backfill_done else bool(reached_cutoff or iterated_count == 0)
             next_backfill_min_id = lowest_seen_id if (not backfill_done and lowest_seen_id > 0) else backfill_min_id
             if not next_backfill_done:
+                needs_more_backfill = True
+            if backfill_done and last_msg_id > 0 and iterated_count >= FORWARD_FETCH_LIMIT:
                 needs_more_backfill = True
 
             if not raw_msgs:
@@ -411,6 +440,36 @@ async def sync_stateless_groups(
 
             signals = [m for m in raw_msgs if not is_noise_message(m)]
             total_signals += len(signals)
+            if not signals:
+                # Only non-signal chatter arrived: advance cursor with 0 Gemini calls
+                max_id = max(m.msg_id for m in raw_msgs)
+                group_cursors[chat_id] = {
+                    "last_msg_id": max(last_msg_id, highest_seen_id, max_id),
+                    "backfill_done": next_backfill_done,
+                    "backfill_min_id": next_backfill_min_id,
+                    "title": group_title,
+                    "last_batch_tail": _serialize_overlap_tail(overlap_tail),
+                }
+                continue
+
+            # In background auto-sync, wait one cycle if a tiny chat burst is still unfolding (<45s old)
+            if (
+                mode == "auto"
+                and backfill_done
+                and iterated_count < FORWARD_FETCH_LIMIT
+                and len(signals) <= 5
+            ):
+                newest_dt = _parse_iso_dt(signals[-1].timestamp_iso)
+                oldest_dt = _parse_iso_dt(signals[0].timestamp_iso)
+                now_utc = datetime.now(UTC)
+                if (
+                    newest_dt is not None
+                    and oldest_dt is not None
+                    and (now_utc - newest_dt).total_seconds() < BURST_SETTLE_SECONDS
+                    and (now_utc - oldest_dt).total_seconds() < 90
+                ):
+                    continue
+
             group_settings = replace(
                 base_settings,
                 gemini_api_key=gemini_api_key.strip(),
@@ -427,8 +486,16 @@ async def sync_stateless_groups(
             else:
                 prompt_open_items, alias_to_id = [], {}
 
-            for i in range(0, len(signals), batch_size):
-                chunk = signals[i : i + batch_size]
+            if backfill_done:
+                # Process at most 1 forward batch per /api/sync call; leave any remaining signals for the next paced call
+                batches = [signals[:batch_size]]
+                has_more_forward_signals = len(signals) > batch_size
+            else:
+                batches = [signals[i : i + batch_size] for i in range(0, len(signals), batch_size)]
+                has_more_forward_signals = False
+
+            last_processed_msg_id = 0
+            for chunk in batches:
                 batch = prev_overlap + chunk
                 extracted, _used_model = await extract_updates_from_batch(
                     batch,
@@ -436,6 +503,7 @@ async def sync_stateless_groups(
                     open_items=prompt_open_items,
                 )
                 gemini_calls += 1
+                last_processed_msg_id = max(last_processed_msg_id, chunk[-1].msg_id)
                 for item in extracted:
                     item["group_chat_id"] = chat_id
                     item["group_title"] = group_title
@@ -445,14 +513,20 @@ async def sync_stateless_groups(
 
                 prev_overlap = [replace(m, is_context_only=True) for m in chunk[-5:]]
 
-            max_id = max(m.msg_id for m in raw_msgs)
+            if has_more_forward_signals:
+                needs_more_backfill = True
+                cursor_last_msg_id = max(last_msg_id, last_processed_msg_id)
+            else:
+                max_id = max(m.msg_id for m in raw_msgs)
+                cursor_last_msg_id = max(last_msg_id, highest_seen_id, max_id)
+
             tail_to_save = (
                 _serialize_overlap_tail(prev_overlap)
                 if (backfill_done or backfill_min_id == 0)
                 else _serialize_overlap_tail(overlap_tail)
             )
             group_cursors[chat_id] = {
-                "last_msg_id": max(last_msg_id, highest_seen_id, max_id),
+                "last_msg_id": cursor_last_msg_id,
                 "backfill_done": next_backfill_done,
                 "backfill_min_id": next_backfill_min_id,
                 "title": group_title,

@@ -5,6 +5,7 @@ import {
   Key,
   MessageSquare,
   Trash2,
+  Upload,
   Users,
   X,
 } from 'lucide-react'
@@ -18,6 +19,7 @@ interface SettingsDrawerProps {
   analogClockEnabled: boolean
   onToggleAnalogClock: () => void
   onChangeTimezone: (tz: string) => void
+  onImportBackup: (rawJson: string) => void
   onClearWorkspace: () => void
   onOpenConnections: (tab: 'telegram' | 'gemini' | 'groups') => void
   onClose: () => void
@@ -107,18 +109,22 @@ export function SettingsDrawer({
   analogClockEnabled,
   onToggleAnalogClock,
   onChangeTimezone,
+  onImportBackup,
   onClearWorkspace,
   onOpenConnections,
   onClose,
 }: SettingsDrawerProps) {
   const [confirmClear, setConfirmClear] = useState(false)
+  const [importErr, setImportErr] = useState<string | null>(null)
   const reduced = useReducedMotion()
   const closeBtnRef = useRef<HTMLButtonElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
     if (!open) {
       setConfirmClear(false)
+      setImportErr(null)
       if (previousFocusRef.current) {
         previousFocusRef.current.focus()
         previousFocusRef.current = null
@@ -174,6 +180,20 @@ export function SettingsDrawer({
     a.download = `gist-backup-${new Date().toISOString().slice(0, 10)}.json`
     a.click()
     URL.revokeObjectURL(url)
+  }
+
+  async function handleImportFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setImportErr(null)
+    try {
+      const text = await file.text()
+      onImportBackup(text)
+      onClose()
+    } catch (err) {
+      setImportErr(err instanceof Error ? err.message : 'Failed to import backup file.')
+    }
   }
 
   return (
@@ -331,6 +351,28 @@ export function SettingsDrawer({
                     <Download className="h-3.5 w-3.5" />
                     Export backup
                   </button>
+
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={handleImportFileChange}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="ui-control ui-btn-tonal flex w-full items-center justify-center gap-2 px-3.5"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    Import backup
+                  </button>
+
+                  {importErr && (
+                    <p className="rounded-lg bg-[var(--theme-danger-bg)] px-3 py-2 text-[12px] font-medium text-[var(--theme-danger-ink)]">
+                      {importErr}
+                    </p>
+                  )}
 
                   {!confirmClear ? (
                     <button

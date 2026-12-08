@@ -34,6 +34,7 @@ import {
   type StatelessSyncResponse,
   computeBootstrap,
   createEmptyWorkspace,
+  importWorkspaceBackup,
   loadWorkspace,
   mergeSyncResponse,
   saveWorkspace,
@@ -62,8 +63,10 @@ const SECTION_TABS: { key: SectionKey; label: string; icon: typeof Layers }[] = 
 
 const GROUP_CAP = 6
 const EASE = [0.23, 1, 0.32, 1] as const
-const AUTO_SYNC_INTERVAL_MS = 30 * 60 * 1000
+const AUTO_SYNC_INTERVAL_MS = 2 * 60 * 1000
 const OPEN_SYNC_COOLDOWN_MS = 60 * 1000
+const CHUNK_PACING_MS = 6000
+const WAKE_SETTLE_DELAY_MS = 4000
 const MAX_BACKFILL_CHUNKS = 30
 
 function isWorkspaceSyncReady(ws: LocalWorkspace): boolean {
@@ -355,6 +358,7 @@ export default function App() {
               })),
               open_items: openItems,
               timezone: currentWs.timezone || 'Asia/Kolkata',
+              mode: silent ? 'auto' : 'manual',
             }),
           })
 
@@ -375,7 +379,7 @@ export default function App() {
           if (!syncRes.needs_more_backfill) {
             break
           }
-          await new Promise((r) => window.setTimeout(r, 4000))
+          await new Promise((r) => window.setTimeout(r, CHUNK_PACING_MS))
         }
 
         if (!silent) {
@@ -428,15 +432,18 @@ export default function App() {
     return () => window.clearTimeout(timer)
   }, [runSync])
 
-  // Automated 30-minute sync while tab is pinned/open, plus immediate catch-up on wake / tab focus
+  // Automated 2-minute Telegram check while tab is pinned/open, plus debounced catch-up on wake / tab focus
   useEffect(() => {
+    let wakeTimerId: number | null = null
+
     const checkAndSync = () => {
       const ws = workspaceRef.current
       if (
         !isWorkspaceSyncReady(ws) ||
         syncingRef.current ||
         connectionsModalOpenRef.current ||
-        Date.now() < backoffUntilRef.current
+        Date.now() < backoffUntilRef.current ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false)
       ) {
         return
       }
@@ -447,18 +454,33 @@ export default function App() {
       }
     }
 
+    const scheduleWakeSync = () => {
+      if (wakeTimerId !== null) {
+        window.clearTimeout(wakeTimerId)
+      }
+      wakeTimerId = window.setTimeout(() => {
+        wakeTimerId = null
+        checkAndSync()
+      }, WAKE_SETTLE_DELAY_MS)
+    }
+
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        checkAndSync()
+        scheduleWakeSync()
       }
     }
 
     const intervalId = window.setInterval(checkAndSync, 60_000)
-    window.addEventListener('focus', checkAndSync)
+    window.addEventListener('focus', scheduleWakeSync)
+    window.addEventListener('online', scheduleWakeSync)
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
+      if (wakeTimerId !== null) {
+        window.clearTimeout(wakeTimerId)
+      }
       window.clearInterval(intervalId)
-      window.removeEventListener('focus', checkAndSync)
+      window.removeEventListener('focus', scheduleWakeSync)
+      window.removeEventListener('online', scheduleWakeSync)
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [runSync])
@@ -1367,6 +1389,13 @@ export default function App() {
         analogClockEnabled={analogClockEnabled}
         onToggleAnalogClock={handleToggleAnalogClock}
         onChangeTimezone={(tz) => updateWorkspace((prev) => ({ ...prev, timezone: tz }))}
+        onImportBackup={(rawJson) => {
+          const imported = importWorkspaceBackup(workspaceRef.current, rawJson)
+          const saved = saveWorkspace(imported.workspace)
+          workspaceRef.current = saved
+          setWorkspace(saved)
+          showToast(`Imported ${imported.itemCount} item(s) across ${imported.groupCount} group(s).`)
+        }}
         onClearWorkspace={() => {
           const fresh = saveWorkspace(createEmptyWorkspace())
           setWorkspace(fresh)

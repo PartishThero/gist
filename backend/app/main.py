@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -76,6 +76,7 @@ class SyncPayload(BaseModel):
     groups: list[SyncGroupInput] = Field(default_factory=list)
     open_items: list[OpenItemInput] = Field(default_factory=list)
     timezone: str = "Asia/Kolkata"
+    mode: Literal["auto", "manual"] = "manual"
 
 
 def create_app(settings_override: Settings | None = None) -> FastAPI:
@@ -160,6 +161,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
                 open_items=[it.model_dump() for it in payload.open_items],
                 base_settings=settings,
                 timezone_name=payload.timezone,
+                mode=payload.mode,
             )
         except GeminiRateLimitError as exc:
             raise HTTPException(status_code=429, detail=str(exc)) from exc
