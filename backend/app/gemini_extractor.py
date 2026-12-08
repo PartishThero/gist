@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from datetime import UTC, datetime
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
@@ -277,7 +278,26 @@ def normalize_extracted_updates(
     return normalized
 
 
+def _sanitize_error_message(exc: Exception, max_len: int = 240) -> str:
+    msg = re.sub(r"([?&]key=)[^&\s\"']+", r"\1***", str(exc) or type(exc).__name__)
+    msg = re.sub(r"\s+", " ", msg).strip()
+    if len(msg) > max_len:
+        msg = msg[: max_len - 3] + "..."
+    return msg
+
+
+def _is_service_disabled_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return (
+        "service_disabled" in msg
+        or "has not been used in project" in msg
+        or "generativelanguage.googleapis.com" in msg and "disabled" in msg
+    )
+
+
 def _is_invalid_key_error(exc: Exception) -> bool:
+    if _is_service_disabled_error(exc):
+        return False
     msg = str(exc).lower()
     markers = (
         "api_key_invalid",
@@ -325,6 +345,8 @@ async def extract_updates_from_batch(
     models_to_try: list[str] = []
     for candidate in [
         settings.gemini_model,
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
         settings.gemini_fallback_model,
         "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
@@ -350,6 +372,11 @@ async def extract_updates_from_batch(
                 used_model = model_name
                 break
             except Exception as exc:
+                if _is_service_disabled_error(exc):
+                    raise RuntimeError(
+                        "Generative Language API is disabled on this Google Cloud project. "
+                        "Create your API key inside Google AI Studio or enable generativelanguage.googleapis.com."
+                    ) from exc
                 if _is_invalid_key_error(exc):
                     raise InvalidGeminiKeyError(
                         "Gemini API key was rejected or revoked. Update your API key in Connections."
@@ -357,7 +384,7 @@ async def extract_updates_from_batch(
                 last_error = exc
                 err_str = str(exc).lower()
                 is_rate_limit = any(m in err_str for m in ("429", "quota", "resource_exhausted", "too many requests"))
-                is_not_found = "404" in err_str or "not found" in err_str
+                is_not_found = "404" in err_str or "not found" in err_str or "not_found" in err_str
                 is_transient = any(
                     m in err_str for m in ("503", "502", "504", "500", "unavailable", "high demand", "overloaded", "try again later")
                 )
@@ -376,7 +403,9 @@ async def extract_updates_from_batch(
                         await asyncio.sleep(2.0)
                         continue
                     break
-                raise
+                raise RuntimeError(
+                    f"Gemini extraction failed ({type(exc).__name__}): {_sanitize_error_message(exc)}"
+                ) from exc
         if result is not None:
             break
 
@@ -385,7 +414,9 @@ async def extract_updates_from_batch(
             raise GeminiRateLimitError(
                 "Gemini free-tier rate limit reached (429). Sync paused briefly — try again in a few minutes."
             )
-        raise RuntimeError(f"Gemini extraction failed: {type(last_error).__name__ if last_error else 'UnknownError'}")
+        detail = _sanitize_error_message(last_error) if last_error else "UnknownError"
+        err_type = type(last_error).__name__ if last_error else "UnknownError"
+        raise RuntimeError(f"Gemini extraction failed ({err_type}): {detail}")
 
     normalized = normalize_extracted_updates(result, messages, group_id=settings.telegram_group_id)
     return normalized, used_model
