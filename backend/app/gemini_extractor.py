@@ -343,13 +343,20 @@ async def extract_updates_from_batch(
         http_options=types.HttpOptions(api_version="v1beta"),
     )
     models_to_try: list[str] = []
+    legacy_models = {"gemini-2.5-flash", "gemini-2.5-flash-lite"}
+    preferred = (
+        [settings.gemini_model]
+        if settings.gemini_model and settings.gemini_model not in legacy_models
+        else []
+    )
     for candidate in [
-        settings.gemini_model,
-        "gemini-3.8-flash",
+        *preferred,
         "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
         settings.gemini_fallback_model,
-        "gemini-2.5-flash",
+        settings.gemini_model,
         "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
     ]:
         if candidate and candidate not in models_to_try:
             models_to_try.append(candidate)

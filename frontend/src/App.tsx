@@ -63,9 +63,9 @@ const SECTION_TABS: { key: SectionKey; label: string; icon: typeof Layers }[] = 
 
 const GROUP_CAP = 6
 const EASE = [0.23, 1, 0.32, 1] as const
-const AUTO_SYNC_INTERVAL_MS = 2 * 60 * 1000
+const AUTO_SYNC_INTERVAL_MS = 3 * 60 * 1000
 const OPEN_SYNC_COOLDOWN_MS = 60 * 1000
-const CHUNK_PACING_MS = 6000
+const CHUNK_PACING_MS = 13000
 const WAKE_SETTLE_DELAY_MS = 4000
 const MAX_BACKFILL_CHUNKS = 30
 

@@ -39,8 +39,8 @@ def _safe_timezone(raw: str) -> str:
 @dataclass
 class Settings:
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
-    gemini_fallback_model: str = "gemini-2.5-flash-lite"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_fallback_model: str = "gemini-3.8-flash"
     telegram_group_id: str = ""
     batch_max_messages: int = 30
     backfill_limit: int = 50
@@ -55,9 +55,9 @@ class Settings:
 def get_settings() -> Settings:
     return Settings(
         gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
-        gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash",
-        gemini_fallback_model=os.getenv("GEMINI_FALLBACK_MODEL", "gemini-2.5-flash-lite").strip()
-        or "gemini-2.5-flash-lite",
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite",
+        gemini_fallback_model=os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.8-flash").strip()
+        or "gemini-3.8-flash",
         batch_max_messages=max(5, int(os.getenv("BATCH_MAX_MESSAGES", "30"))),
         backfill_limit=max(10, int(os.getenv("BACKFILL_LIMIT", "50"))),
         timezone=_safe_timezone(os.getenv("TIMEZONE", "Asia/Kolkata")),

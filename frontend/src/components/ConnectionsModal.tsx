@@ -484,6 +484,8 @@ export function ConnectionsModal({
     onUpdateWorkspace((prev) => ({
       ...prev,
       geminiApiKey: '',
+      lastError: '',
+      lastSyncStatus: 'Gemini key cleared',
     }))
     setGeminiKey('')
     setGeminiErr(null)
